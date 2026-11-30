@@ -11,6 +11,7 @@ import {
   Scissors
 } from 'lucide-react';
 import { Language } from '../i18n/translations';
+import { AdSlotGrid } from './AdSenseSlot';
 
 interface WhyDriaClipSectionProps {
   lang: Language;
@@ -70,6 +71,28 @@ export const WhyDriaClipSection: React.FC<WhyDriaClipSectionProps> = ({ lang }) 
     }
   ];
 
+  const renderCard = (r: (typeof reasons)[number], i: number) => {
+    const IconComp = r.icon;
+    return (
+      <div 
+        key={i}
+        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b0f19]/70 p-5 space-y-3 hover:border-violet-400 dark:hover:border-violet-500/50 hover:shadow-md transition-all group"
+      >
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-100 dark:bg-violet-950/70 text-violet-700 dark:text-violet-400 border border-violet-200 dark:border-violet-800 group-hover:scale-105 transition-transform">
+            <IconComp className="h-5 w-5" />
+          </div>
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug">
+            {r.title}
+          </h3>
+        </div>
+        <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+          {r.desc}
+        </p>
+      </div>
+    );
+  };
+
   return (
     <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0f172a]/95 p-6 sm:p-8 space-y-6 shadow-lg backdrop-blur-md transition-colors">
       <div className="text-center max-w-2xl mx-auto space-y-2">
@@ -88,28 +111,16 @@ export const WhyDriaClipSection: React.FC<WhyDriaClipSectionProps> = ({ lang }) 
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 pt-2">
-        {reasons.map((r, i) => {
-          const IconComp = r.icon;
-          return (
-            <div 
-              key={i}
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b0f19]/70 p-5 space-y-3 hover:border-violet-400 dark:hover:border-violet-500/50 hover:shadow-md transition-all group"
-            >
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-100 dark:bg-violet-950/70 text-violet-700 dark:text-violet-400 border border-violet-200 dark:border-violet-800 group-hover:scale-105 transition-transform">
-                  <IconComp className="h-5 w-5" />
-                </div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug">
-                  {r.title}
-                </h3>
-              </div>
-              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                {r.desc}
-              </p>
-            </div>
-          );
-        })}
+        {reasons.slice(0, 3).map((r, i) => renderCard(r, i))}
+      </div>
+
+      {/* In-Section Dual Ad Slots */}
+      <AdSlotGrid columns={2} className="py-1" />
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        {reasons.slice(3).map((r, i) => renderCard(r, i + 3))}
       </div>
     </section>
   );
 };
+

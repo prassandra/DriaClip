@@ -9,6 +9,7 @@ interface AdSenseSlotProps {
   fullWidthResponsive?: boolean;
   minHeight?: number;
   label?: string;
+  compact?: boolean;
 }
 
 /**
@@ -45,6 +46,7 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
   fullWidthResponsive = true,
   minHeight = 260,
   label = 'Iklan Sponsor',
+  compact = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const insRef = useRef<HTMLModElement>(null);
@@ -53,7 +55,19 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
 
   useEffect(() => {
     const el = insRef.current;
+    const wrapper = containerRef.current;
     if (!el) return;
+
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    let hasEnteredViewport = false;
+
+    const startFallbackTimer = () => {
+      if (fallbackTimer) return;
+      // Wait 3.5s after slot is near/in viewport before showing fallback if still unfilled/blocked
+      fallbackTimer = setTimeout(() => {
+        setAdState((prev) => (prev === 'loading' ? 'unfilled' : prev));
+      }, 3500);
+    };
 
     const evaluateAdStatus = () => {
       const adStatus = el.getAttribute('data-ad-status');
@@ -127,25 +141,55 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
 
     // Retry pushing if element becomes visible/resized later (e.g. tab switch)
     let resizeObserver: ResizeObserver | null = null;
+    let resizeRafId: number | null = null;
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
-        if (!isPushed.current) {
-          tryPushAd();
+        if (isPushed.current) {
+          resizeObserver?.disconnect();
+          return;
         }
+        if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = null;
+          if (!isPushed.current && tryPushAd()) {
+            resizeObserver?.disconnect();
+          }
+        });
       });
       resizeObserver.observe(el);
     }
 
-    // If AdSense hasn't filled after 4s (e.g., adblocker, offline, or preview domain), show fallback banner cleanly
-    const fallbackTimer = setTimeout(() => {
-      setAdState((prev) => (prev === 'loading' ? 'unfilled' : prev));
-    }, 4000);
+    // Only begin the 3.5s fallback timer once the slot is near/in the viewport
+    // so below-the-fold Google AdSense slots are never hidden before lazy-loading runs on scroll.
+    let intersectionObserver: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined' && wrapper) {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting && !hasEnteredViewport) {
+              hasEnteredViewport = true;
+              if (tryPushAd()) {
+                resizeObserver?.disconnect();
+              }
+              startFallbackTimer();
+              intersectionObserver?.disconnect();
+            }
+          }
+        },
+        { rootMargin: '350px 0px' }
+      );
+      intersectionObserver.observe(wrapper);
+    } else {
+      startFallbackTimer();
+    }
 
     return () => {
       observer.disconnect();
+      if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
       if (resizeObserver) resizeObserver.disconnect();
+      if (intersectionObserver) intersectionObserver.disconnect();
       clearTimeout(pushTimer);
-      clearTimeout(fallbackTimer);
+      if (fallbackTimer) clearTimeout(fallbackTimer);
     };
   }, [slotId, adClient]);
 
@@ -153,16 +197,20 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
   const isFilled = adState === 'filled';
   const isUnfilled = adState === 'unfilled';
 
+  const outerSpacing = compact
+    ? 'w-full max-w-full my-0 px-0'
+    : 'w-full max-w-full sm:max-w-3xl lg:max-w-5xl mx-auto my-3 sm:my-4 px-1 sm:px-2';
+
   return (
     <div
       ref={containerRef}
-      className={`adsense-wrapper w-full max-w-full sm:max-w-2xl lg:max-w-3xl mx-auto my-4 sm:my-6 px-2 sm:px-4 transition-all duration-300 ${className}`}
+      className={`adsense-wrapper ${outerSpacing} ${className}`}
     >
       <div
-        className={`relative w-full rounded-2xl transition-all duration-300 overflow-hidden ${
+        className={`relative w-full rounded-2xl transition-colors duration-300 overflow-hidden ${
           isFilled
             ? 'p-2 sm:p-3 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800/90 shadow-md'
-            : 'px-4 py-5 sm:py-7 sm:px-8 text-center border border-indigo-100/90 dark:border-indigo-950/70 bg-gradient-to-b from-[#f8faff] via-white to-[#f5f8ff] dark:from-[#0f172a] dark:via-[#0b0f19] dark:to-[#0f172a] shadow-xs'
+            : 'px-4 py-5 sm:py-6 sm:px-6 text-center border border-indigo-100/90 dark:border-indigo-950/70 bg-gradient-to-b from-[#f8faff] via-white to-[#f5f8ff] dark:from-[#0f172a] dark:via-[#0b0f19] dark:to-[#0f172a] shadow-xs'
         }`}
         style={{
           minHeight: isFilled ? 'auto' : `${resolvedMinHeight}px`,
@@ -181,9 +229,7 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
           </div>
         )}
 
-        {/* Google AdSense Container:
-            Rendered in a visible, un-occluded block container (never opacity-0 or z-0 behind another card)
-            until Google reports unfilled, ensuring 100% AdSense compliance and fill rate. */}
+        {/* Google AdSense Container */}
         <div
           className={isUnfilled ? 'hidden' : 'block w-full relative z-10'}
         >
@@ -206,8 +252,7 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
           />
         </div>
 
-        {/* Fallback Branded Card from DriaCom:
-            Shown cleanly whenever Google AdSense returns data-ad-status="unfilled" or cannot load */}
+        {/* Fallback Branded Card from DriaCom */}
         {isUnfilled && (
           <div className="w-full flex flex-col items-center justify-center text-center py-1 sm:py-2 relative z-10">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50/90 dark:bg-indigo-950/80 border border-indigo-100 dark:border-indigo-800/60 text-[10px] sm:text-xs font-bold tracking-wide text-indigo-600 dark:text-indigo-400 mb-2.5 sm:mb-3 select-none">
@@ -215,11 +260,11 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
               <span>RUANG IKLAN TERSEDIA</span>
             </div>
 
-            <h3 className="text-base sm:text-lg md:text-xl font-extrabold text-slate-800 dark:text-slate-100 mb-1 sm:mb-1.5 tracking-tight px-2">
+            <h3 className="text-base sm:text-lg font-extrabold text-slate-800 dark:text-slate-100 mb-1 sm:mb-1.5 tracking-tight px-2">
               Mau pasang iklan di sini?
             </h3>
 
-            <p className="text-[11px] sm:text-xs md:text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto mb-4 sm:mb-5 leading-relaxed font-normal px-2">
+            <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto mb-4 sm:mb-5 leading-relaxed font-normal px-2">
               Hubungi kontak DriaCom untuk mempromosikan bisnis, produk, atau jasa Anda.
             </p>
 
@@ -241,3 +286,29 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
     </div>
   );
 };
+
+interface AdSlotGridProps {
+  columns?: 2 | 3;
+  slotId?: string;
+  className?: string;
+}
+
+export const AdSlotGrid: React.FC<AdSlotGridProps> = ({
+  columns = 2,
+  slotId = '5462390377',
+  className = '',
+}) => {
+  const gridColsClass =
+    columns === 3
+      ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
+      : 'grid-cols-1 md:grid-cols-2';
+
+  return (
+    <div className={`w-full grid ${gridColsClass} gap-4 ${className}`}>
+      {Array.from({ length: columns }).map((_, idx) => (
+        <AdSenseSlot key={idx} slotId={slotId} format="auto" compact />
+      ))}
+    </div>
+  );
+};
+

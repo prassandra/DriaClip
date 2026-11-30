@@ -19,7 +19,7 @@ import { SeoSections } from './components/SeoSections';
 import { WhyDriaClipSection } from './components/WhyDriaClipSection';
 import { ScrollToTopButton } from './components/ScrollToTopButton';
 import { Footer } from './components/Footer';
-import { AdSenseSlot } from './components/AdSenseSlot';
+import { AdSenseSlot, AdSlotGrid } from './components/AdSenseSlot';
 
 import { 
   VideoSourceMetadata, 
@@ -560,7 +560,7 @@ export default function App() {
 
       {/* Main Workspace Viewport */}
       <main className="flex-1 mx-auto w-full max-w-7xl px-3 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6">
-        {/* Google AdSense Slot 1: High CTR Top Responsive Banner (Above the Fold) */}
+        {/* Google AdSense Top Leaderboard + Dual Banner */}
         <AdSenseSlot slotId="5462390377" format="auto" />
 
         {/* Active Job Progress Banner */}
@@ -613,6 +613,9 @@ export default function App() {
               }}
             />
 
+            {/* Dual Ad Slots Below Hero */}
+            <AdSlotGrid columns={2} />
+
             {/* Step 1: Input Ingestion (File Upload from Storage) */}
             <InputSourceSection
               currentSource={currentSource}
@@ -650,8 +653,8 @@ export default function App() {
               lang={lang}
             />
 
-            {/* Google AdSense Slot: High CTR Mid-Page Break Below Ingestion */}
-            <AdSenseSlot slotId="5462390377" format="auto" />
+            {/* Google AdSense Dual Slots: Below Input Ingestion */}
+            <AdSlotGrid columns={2} />
 
             {/* Step 2: Interactive Video Player & Timeline Scrubber */}
             <VideoTimelineScrubber
@@ -679,6 +682,9 @@ export default function App() {
               }}
             />
 
+            {/* Google AdSense Banner: Between Timeline Scrubber and Controls */}
+            <AdSenseSlot slotId="5462390377" format="auto" />
+
             {/* Step 3: Engine Configuration & Clip Trigger Button */}
             <ClippingControls
               config={config}
@@ -691,8 +697,8 @@ export default function App() {
               source={currentSource}
             />
 
-            {/* Google AdSense Slot: High CTR Pre-Results Banner (Above Clip Dashboard) */}
-            <AdSenseSlot slotId="5462390377" format="auto" />
+            {/* Google AdSense Dual Slots: Pre-Results Banner (Above Clip Dashboard) */}
+            <AdSlotGrid columns={2} />
 
             {/* Step 4: Clip Management Dashboard */}
             <ClipDashboard
@@ -710,11 +716,14 @@ export default function App() {
               expectedClipCount={job.totalClipsToGenerate || (config.durationMode === 'preset' ? Math.max(3, Math.min(6, Math.floor((currentSource?.duration || 180) / config.presetDuration))) : 3)}
             />
 
+            {/* Google AdSense Dual Slots: Below Clip Dashboard */}
+            <AdSlotGrid columns={2} />
+
             {/* Why Choose DriaClip Key Advantages */}
             <WhyDriaClipSection lang={lang} />
 
-            {/* Google AdSense Slot: High CTR In-Article Banner (Above SEO & Guide) */}
-            <AdSenseSlot slotId="5462390377" format="auto" />
+            {/* Google AdSense Dual Slots: Above SEO & Guide */}
+            <AdSlotGrid columns={2} />
 
             {/* Step 5: High-Value SEO Informational & FAQ Sections */}
             <SeoSections lang={lang} />
@@ -724,7 +733,7 @@ export default function App() {
         {/* Tab 2: Standalone Clips Queue */}
         {activeNavTab === 'clips' && (
           <div className="space-y-5 sm:space-y-6">
-            <AdSenseSlot slotId="5462390377" format="auto" />
+            <AdSlotGrid columns={2} />
             <ClipDashboard
               clips={generatedClips}
               source={currentSource}
@@ -745,7 +754,7 @@ export default function App() {
         {/* Tab 3: Step-by-Step Guide View */}
         {activeNavTab === 'guide' && (
           <div className="space-y-5 sm:space-y-6">
-            <AdSenseSlot slotId="5462390377" format="auto" />
+            <AdSlotGrid columns={2} />
             <SeoSections lang={lang} />
           </div>
         )}
@@ -753,13 +762,13 @@ export default function App() {
         {/* Tab 4: FAQ View */}
         {activeNavTab === 'faq' && (
           <div className="space-y-5 sm:space-y-6">
-            <AdSenseSlot slotId="5462390377" format="auto" />
+            <AdSlotGrid columns={2} />
             <SeoSections lang={lang} />
           </div>
         )}
 
-        {/* Google AdSense Slot: High CTR Bottom Responsive Leaderboard */}
-        <AdSenseSlot slotId="5462390377" format="auto" />
+        {/* Google AdSense Bottom Triple Ad Row */}
+        <AdSlotGrid columns={3} />
       </main>
 
       {/* Modals */}

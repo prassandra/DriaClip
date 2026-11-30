@@ -8,7 +8,7 @@ import {
   HelpCircle
 } from 'lucide-react';
 import { Language, TRANSLATIONS } from '../i18n/translations';
-import { AdSenseSlot } from './AdSenseSlot';
+import { AdSenseSlot, AdSlotGrid } from './AdSenseSlot';
 
 interface SeoSectionsProps {
   lang: Language;
@@ -31,7 +31,7 @@ export const SeoSections: React.FC<SeoSectionsProps> = ({ lang }) => {
   ];
 
   return (
-    <div className="space-y-10 py-6 max-w-full overflow-hidden">
+    <div className="space-y-8 py-4 max-w-full overflow-hidden">
       {/* 1. Step-by-Step How It Works Guide Section */}
       <section id="guide" className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0f172a]/95 p-6 sm:p-8 space-y-6 shadow-lg backdrop-blur-md transition-colors">
         <div className="text-center max-w-2xl mx-auto space-y-2">
@@ -91,8 +91,8 @@ export const SeoSections: React.FC<SeoSectionsProps> = ({ lang }) => {
         </div>
       </section>
 
-      {/* Google AdSense Slot: High CTR Break Between Guide and FAQ */}
-      <AdSenseSlot slotId="5462390377" format="auto" className="my-2" />
+      {/* Google AdSense Dual Slots: Break Between Guide and FAQ */}
+      <AdSlotGrid columns={2} />
 
       {/* 2. Real SEO FAQ Accordion Section */}
       <section id="faq" className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0f172a]/95 p-6 sm:p-8 space-y-6 shadow-lg backdrop-blur-md transition-colors">
@@ -111,32 +111,39 @@ export const SeoSections: React.FC<SeoSectionsProps> = ({ lang }) => {
           </p>
         </div>
 
-        <div className="max-w-3xl mx-auto space-y-3 pt-2">
+        <div className="max-w-4xl mx-auto space-y-3 pt-2">
           {faqs.map((faq, idx) => {
             const isOpen = openFaq === idx;
             return (
-              <div
-                key={idx}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0b0f19]/80 overflow-hidden transition-colors"
-              >
-                <button
-                  onClick={() => toggleFaq(idx)}
-                  className="w-full flex items-center justify-between p-4 text-left font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-200 hover:text-violet-600 dark:hover:text-white cursor-pointer"
+              <React.Fragment key={idx}>
+                <div
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0b0f19]/80 overflow-hidden transition-colors"
                 >
-                  <span className="pr-4">{faq.q}</span>
-                  <ChevronDown
-                    className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 ${
-                      isOpen ? 'rotate-180 text-violet-600 dark:text-violet-400' : ''
-                    }`}
-                  />
-                </button>
+                  <button
+                    onClick={() => toggleFaq(idx)}
+                    className="w-full flex items-center justify-between p-4 text-left font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-200 hover:text-violet-600 dark:hover:text-white cursor-pointer"
+                  >
+                    <span className="pr-4">{faq.q}</span>
+                    <ChevronDown
+                      className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 ${
+                        isOpen ? 'rotate-180 text-violet-600 dark:text-violet-400' : ''
+                      }`}
+                    />
+                  </button>
 
-                {isOpen && (
-                  <div className="px-4 pb-4 pt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed border-t border-slate-200 dark:border-slate-800/80 animate-in fade-in duration-150">
-                    <p>{faq.a}</p>
+                  {isOpen && (
+                    <div className="px-4 pb-4 pt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed border-t border-slate-200 dark:border-slate-800/80 animate-in fade-in duration-150">
+                      <p>{faq.a}</p>
+                    </div>
+                  )}
+                </div>
+
+                {(idx === 1 || idx === 3) && (
+                  <div className="py-1">
+                    <AdSenseSlot slotId="5462390377" format="auto" compact />
                   </div>
                 )}
-              </div>
+              </React.Fragment>
             );
           })}
         </div>
@@ -144,3 +151,4 @@ export const SeoSections: React.FC<SeoSectionsProps> = ({ lang }) => {
     </div>
   );
 };
+

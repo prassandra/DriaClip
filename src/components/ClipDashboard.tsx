@@ -40,7 +40,7 @@ import { GeneratedClip, VideoSourceMetadata } from '../types/driaclip';
 import { Language, TRANSLATIONS } from '../i18n/translations';
 import { SAMPLE_VIDEOS } from '../data/sampleVideos';
 import { WatermarkBadge } from './WatermarkBadge';
-import { AdSenseSlot } from './AdSenseSlot';
+import { AdSenseSlot, AdSlotGrid } from './AdSenseSlot';
 import { ClipCardSkeleton } from './ShimmerSkeleton';
 
 interface ClipDashboardProps {
@@ -1379,6 +1379,8 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
               ))}
             </div>
           </div>
+
+          <AdSlotGrid columns={2} />
         </div>
       )}
 
@@ -1406,10 +1408,10 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
                   onSetActivePlayingId={setActivePlayingClipId}
                 />
 
-                {/* Google AdSense High CTR In-Feed Break every 3 clips */}
-                {(idx + 1) % 3 === 0 && idx < clips.length - 1 && (
+                {/* Google AdSense High CTR In-Feed Break every 2 clips */}
+                {(idx + 1) % 2 === 0 && idx < clips.length - 1 && (
                   <div className="col-span-full w-full my-2">
-                    <AdSenseSlot slotId="5462390377" />
+                    <AdSlotGrid columns={2} />
                   </div>
                 )}
               </React.Fragment>
@@ -1423,10 +1425,8 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
             )}
           </div>
 
-          {/* Google AdSense Slot — Full-Width High CTR Banner Below Clips */}
-          <div className="w-full my-4">
-            <AdSenseSlot slotId="5462390377" />
-          </div>
+          {/* Google AdSense Slots — Dual Row Below Clips */}
+          <AdSlotGrid columns={2} className="my-2" />
         </div>
       )}
     </div>
