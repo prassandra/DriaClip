@@ -434,16 +434,19 @@ export default function App() {
     }
   };
 
-  const handleDownloadClip = async (clip: GeneratedClip) => {
+  const handleDownloadClip = async (clip: GeneratedClip, onProgress?: (percent: number) => void) => {
     if (clip.videoBlobUrl) {
       downloadClipAsMp4(clip, undefined, clip.videoExtension);
       return;
     }
     if (currentSource?.youtubeId || (currentSource?.url && !currentSource.url.startsWith('blob:') && !currentSource.url.startsWith('data:'))) {
       try {
+        onProgress?.(25);
         const res = await downloadServerRenderedClip(clip, currentSource.url, currentSource.youtubeId);
         clip.videoBlobUrl = res.url;
         clip.videoExtension = 'mp4';
+        handleFineTuneSave(clip);
+        onProgress?.(100);
         downloadClipAsMp4(clip, undefined, 'mp4');
         return;
       } catch (err: any) {
@@ -452,12 +455,13 @@ export default function App() {
       }
     }
     if (currentSource?.url) {
-      // Try high-speed server rendering if file is under 25MB (Cloud Run limit)
-      if (currentSource.file && currentSource.file.size <= 25 * 1024 * 1024) {
+      // Use fast server FFmpeg rendering for any file size (cached chunked upload for > 2MB)
+      if (currentSource.file) {
         try {
-          const serverLocalResult = await downloadServerRenderedLocalClip(clip, currentSource.file);
+          const serverLocalResult = await downloadServerRenderedLocalClip(clip, currentSource.file, onProgress);
           clip.videoBlobUrl = serverLocalResult.url;
           clip.videoExtension = 'mp4';
+          handleFineTuneSave(clip);
           downloadClipAsMp4(clip, undefined, 'mp4');
           return;
         } catch (serverLocalErr) {
@@ -473,7 +477,7 @@ export default function App() {
           clip.aspectRatio,
           clip.verticalStyle,
           clip.exportQuality || '720p',
-          undefined,
+          onProgress,
           clip.cropPositionX ?? 50,
           clip.trackingKeyframes,
           clip.zoomOutPercent ?? 20,
@@ -484,6 +488,7 @@ export default function App() {
         );
         clip.videoBlobUrl = res.url;
         clip.videoExtension = res.extension;
+        handleFineTuneSave(clip);
         downloadClipAsMp4(clip, undefined, res.extension);
       } catch (err: any) {
         console.error('Direct slice error:', err);

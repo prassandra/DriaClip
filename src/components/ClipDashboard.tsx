@@ -993,10 +993,16 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
           duration: clip.duration,
         });
 
-        // Try high-speed server FFmpeg rendering first (supports local file & samples)
+        // Try high-speed server FFmpeg rendering first (supports local file & samples of any size via cached chunked upload)
         if (source.file) {
           try {
-            const serverLocalResult = await downloadServerRenderedLocalClip(clip, source.file);
+            const serverLocalResult = await downloadServerRenderedLocalClip(
+              clip,
+              source.file,
+              (percent) => {
+                setRenderingClip((prev) => (prev ? { ...prev, progress: Math.max(5, percent) } : null));
+              }
+            );
             clip.videoBlobUrl = serverLocalResult.url;
             clip.videoExtension = 'mp4';
             downloadClipAsMp4(clip, undefined, 'mp4');

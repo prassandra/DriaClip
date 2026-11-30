@@ -89,8 +89,14 @@ ins.adsbygoogle {
   transition: min-height 0.2s ease;
 }
 
-ins.adsbygoogle:not([data-ad-status="filled"]) {
+ins.adsbygoogle:not([data-ad-status="filled"]):not([data-ad-status="unfilled"]) {
   min-height: 250px;
+}
+
+ins.adsbygoogle[data-ad-status="unfilled"] {
+  display: none !important;
+  min-height: 0 !important;
+  height: 0 !important;
 }
 
 ins.adsbygoogle[data-ad-status="filled"] {

@@ -32,7 +32,7 @@ interface ClipPreviewModalProps {
   clip: GeneratedClip | null;
   source: VideoSourceMetadata | null;
   onClose: () => void;
-  onDownload: (clip: GeneratedClip) => void;
+  onDownload: (clip: GeneratedClip, onProgress?: (percent: number) => void) => Promise<void> | void;
   onUpdateClip?: (updated: GeneratedClip) => void;
   onUpdateCrop?: (cropX: number) => void;
   lang?: Language;
@@ -70,6 +70,8 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
 
   // Active tab in sidebar for high usability: 'frame' | 'watermark' | 'details'
   const [activeSidebarTab, setActiveSidebarTab] = useState<'frame' | 'watermark' | 'details'>('frame');
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState(0);
 
   const videoSrc = clip.videoBlobUrl || source.url;
   const effectiveYoutubeId = source.youtubeId || (source.url ? (() => {
@@ -322,10 +324,18 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
     });
   };
 
-  const handleFinalDownload = () => {
+  const handleFinalDownload = async () => {
+    if (isDownloading) return;
     const finalClip = getUpdatedClip();
     onUpdateClip?.(finalClip);
-    onDownload(finalClip);
+    setIsDownloading(true);
+    setDownloadProgress(10);
+    try {
+      await onDownload(finalClip, (pct) => setDownloadProgress(pct));
+    } finally {
+      setIsDownloading(false);
+      setDownloadProgress(0);
+    }
   };
 
   const activeElapsed = isYouTubeClip 
@@ -956,14 +966,28 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
           <div className="pt-3 border-t border-neutral-800 space-y-2">
             <button
               onClick={handleFinalDownload}
-              className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-violet-600 hover:bg-violet-500 font-bold text-xs sm:text-sm text-white shadow-lg shadow-violet-950/40 transition-all cursor-pointer active:scale-98"
+              disabled={isDownloading}
+              className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-violet-600 hover:bg-violet-500 font-bold text-xs sm:text-sm text-white shadow-lg shadow-violet-950/40 transition-all cursor-pointer active:scale-98 disabled:opacity-60"
             >
-              <Download className="h-4 w-4" />
-              <span>
-                {isId 
-                  ? `Unduh Klip Video MP4 (${clip.exportQuality || '1080p'})` 
-                  : `Download Video Clip MP4 (${clip.exportQuality || '1080p'})`}
-              </span>
+              {isDownloading ? (
+                <>
+                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                  <span>
+                    {isId
+                      ? `Memproses MP4 (${downloadProgress}%)...`
+                      : `Rendering MP4 (${downloadProgress}%)...`}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Download className="h-4 w-4" />
+                  <span>
+                    {isId 
+                      ? `Unduh Klip Video MP4 (${clip.exportQuality || '1080p'})` 
+                      : `Download Video Clip MP4 (${clip.exportQuality || '1080p'})`}
+                  </span>
+                </>
+              )}
             </button>
             <p className="text-[10px] text-center text-neutral-500">
               {isId 

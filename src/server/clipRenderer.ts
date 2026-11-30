@@ -64,11 +64,17 @@ function getBaseEncoderArgs(outputPath: string): string[] {
     '-c:v',
     'libx264',
     '-preset',
-    'veryfast',
+    'superfast',
     '-threads',
     '0',
     '-crf',
-    '20',
+    '22',
+    '-g',
+    '30',
+    '-keyint_min',
+    '15',
+    '-sc_threshold',
+    '0',
     '-r',
     '30',
     '-vsync',
@@ -266,13 +272,20 @@ export async function handleRenderClip(body: RenderClipRequest): Promise<{ fileP
     } catch {}
   }
 
-  // 1b. Check if local video file matching YouTube ID or filename already exists on server
+  // 1b. Check if a full local video file matching YouTube ID (or exact range cache) already exists on server
   const effectiveYtId = youtubeId || (targetUrl.match(/(?:v=|youtu\.be\/|\/shorts\/)([^"&?/\s]{11})/i)?.[1]);
   if (effectiveYtId) {
+    const exactRangeCache = path.join(CACHE_DIR, `${effectiveYtId}_${safeStart}_${safeEnd}_raw.mp4`);
+    if (fs.existsSync(exactRangeCache)) {
+      try {
+        if (fs.statSync(exactRangeCache).size > 1000) {
+          return await handleRenderLocalClip(exactRangeCache, { ...body, startTime: 0, endTime: Math.max(1, safeEnd - safeStart) });
+        }
+      } catch {}
+    }
     const searchDirs = [
       process.cwd(),
       path.join(process.cwd(), 'public', 'samples'),
-      CACHE_DIR,
     ];
     for (const sDir of searchDirs) {
       if (fs.existsSync(sDir)) {
@@ -419,12 +432,12 @@ export async function handleRenderClip(body: RenderClipRequest): Promise<{ fileP
       throw new Error(`Gagal mengunduh bagian klip dari sumber video: ${lastError?.message || 'Download gagal'}`);
     }
 
-    // Cache master raw video for future clips from same video
+    // Cache this exact downloaded clip range for instant re-renders (e.g. changing crop/watermark)
     if (effectiveYtId) {
       try {
-        const cachedMaster = path.join(CACHE_DIR, `${effectiveYtId}_master.mp4`);
-        if (!fs.existsSync(cachedMaster)) {
-          fs.copyFileSync(finalRawPath, cachedMaster);
+        const cachedRange = path.join(CACHE_DIR, `${effectiveYtId}_${safeStart}_${safeEnd}_raw.mp4`);
+        if (!fs.existsSync(cachedRange)) {
+          fs.copyFileSync(finalRawPath, cachedRange);
         }
       } catch {}
     }
@@ -462,8 +475,8 @@ export async function handleRenderClip(body: RenderClipRequest): Promise<{ fileP
       if (verticalStyle === 'blur-background') {
         // High-speed downscale-blur-upscale backdrop + sharp centered foreground
         const filterComplex = wmFilter
-          ? `[0:v]scale=180:320:force_original_aspect_ratio=increase,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[comp];[comp]${wmFilter}[outv]`
-          : `[0:v]scale=180:320:force_original_aspect_ratio=increase,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[outv]`;
+          ? `[0:v]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[comp];[comp]${wmFilter}[outv]`
+          : `[0:v]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[outv]`;
 
         ffmpegArgs.push(
           '-filter_complex',
@@ -477,8 +490,8 @@ export async function handleRenderClip(body: RenderClipRequest): Promise<{ fileP
       } else if (verticalStyle === 'letterbox') {
         // Crisp 16:9 centered with pure black letterbox bars top & bottom
         const vfStr = wmFilter
-          ? `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,${wmFilter}`
-          : `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black`;
+          ? `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${wmFilter}`
+          : `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
 
         ffmpegArgs.push(
           '-vf',
@@ -490,11 +503,10 @@ export async function handleRenderClip(body: RenderClipRequest): Promise<{ fileP
           ...getBaseEncoderArgs(finalClipPath)
         );
       } else {
-        // Direct automatic 9:16 vertical crop with manual pan (cropPositionX)
+        // Crop-first 9:16 vertical crop with manual pan (cropPositionX) — faster & safe for any input aspect ratio
         const cropRatio = Math.max(0, Math.min(100, Number(cropPositionX ?? 50))) / 100;
-        const vfStr = wmFilter
-          ? `scale=-2:${targetH},crop=${targetW}:${targetH}:(in_w-${targetW})*${cropRatio.toFixed(3)}:0,${wmFilter}`
-          : `scale=-2:${targetH},crop=${targetW}:${targetH}:(in_w-${targetW})*${cropRatio.toFixed(3)}:0`;
+        const baseVf = `crop=w='if(gt(iw/ih,${targetW}/${targetH}),trunc(ih*${targetW}/${targetH}/2)*2,iw)':h='if(gt(iw/ih,${targetW}/${targetH}),ih,trunc(iw*${targetH}/${targetW}/2)*2)':x='(iw-out_w)*${cropRatio.toFixed(3)}':y='(ih-out_h)/2',scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1`;
+        const vfStr = wmFilter ? `${baseVf},${wmFilter}` : baseVf;
 
         ffmpegArgs.push(
           '-vf',
@@ -509,9 +521,8 @@ export async function handleRenderClip(body: RenderClipRequest): Promise<{ fileP
     } else if (aspectRatio === '1:1') {
       const dim = targetW;
       const ratio = Math.max(0, Math.min(100, Number(cropPositionX) || 50)) / 100;
-      const vfStr = wmFilter
-        ? `scale=-2:${dim},crop=${dim}:${dim}:(in_w-${dim})*${ratio}:0,${wmFilter}`
-        : `scale=-2:${dim},crop=${dim}:${dim}:(in_w-${dim})*${ratio}:0`;
+      const baseVf = `crop=w='if(gt(iw/ih,1),ih,iw)':h='if(gt(iw/ih,1),ih,iw)':x='(iw-out_w)*${ratio.toFixed(3)}':y='(ih-out_h)/2',scale=${dim}:${dim}:flags=fast_bilinear,setsar=1`;
+      const vfStr = wmFilter ? `${baseVf},${wmFilter}` : baseVf;
 
       ffmpegArgs.push(
         '-vf',
@@ -525,8 +536,8 @@ export async function handleRenderClip(body: RenderClipRequest): Promise<{ fileP
     } else {
       // 16:9 landscape format
       const vfStr = wmFilter
-        ? `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,${wmFilter}`
-        : `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black`;
+        ? `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${wmFilter}`
+        : `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
 
       ffmpegArgs.push(
         '-vf',
@@ -627,8 +638,8 @@ export async function handleRenderLocalClip(
     if (aspectRatio === '9:16') {
       if (verticalStyle === 'blur-background') {
         const filterComplex = wmFilter
-          ? `[0:v]scale=180:320:force_original_aspect_ratio=increase,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[comp];[comp]${wmFilter}[outv]`
-          : `[0:v]scale=180:320:force_original_aspect_ratio=increase,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[outv]`;
+          ? `[0:v]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[comp];[comp]${wmFilter}[outv]`
+          : `[0:v]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[outv]`;
 
         ffmpegArgs.push(
           '-filter_complex',
@@ -641,8 +652,8 @@ export async function handleRenderLocalClip(
         );
       } else if (verticalStyle === 'letterbox') {
         const vfStr = wmFilter
-          ? `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,${wmFilter}`
-          : `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black`;
+          ? `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${wmFilter}`
+          : `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
 
         ffmpegArgs.push(
           '-vf',
@@ -654,11 +665,10 @@ export async function handleRenderLocalClip(
           ...getBaseEncoderArgs(finalClipPath)
         );
       } else {
-        // Direct automatic 9:16 vertical crop with manual pan (cropPositionX)
+        // Crop-first 9:16 vertical crop with manual pan (cropPositionX) — faster & safe for any input aspect ratio
         const cropRatio = Math.max(0, Math.min(100, Number(options.cropPositionX ?? 50))) / 100;
-        const vfStr = wmFilter
-          ? `scale=-2:${targetH},crop=${targetW}:${targetH}:(in_w-${targetW})*${cropRatio.toFixed(3)}:0,${wmFilter}`
-          : `scale=-2:${targetH},crop=${targetW}:${targetH}:(in_w-${targetW})*${cropRatio.toFixed(3)}:0`;
+        const baseVf = `crop=w='if(gt(iw/ih,${targetW}/${targetH}),trunc(ih*${targetW}/${targetH}/2)*2,iw)':h='if(gt(iw/ih,${targetW}/${targetH}),ih,trunc(iw*${targetH}/${targetW}/2)*2)':x='(iw-out_w)*${cropRatio.toFixed(3)}':y='(ih-out_h)/2',scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1`;
+        const vfStr = wmFilter ? `${baseVf},${wmFilter}` : baseVf;
 
         ffmpegArgs.push(
           '-vf',
@@ -673,9 +683,8 @@ export async function handleRenderLocalClip(
     } else if (aspectRatio === '1:1') {
       const dim = targetW;
       const ratio = Math.max(0, Math.min(100, Number(cropPositionX) || 50)) / 100;
-      const vfStr = wmFilter
-        ? `scale=-2:${dim},crop=${dim}:${dim}:(in_w-${dim})*${ratio}:0,${wmFilter}`
-        : `scale=-2:${dim},crop=${dim}:${dim}:(in_w-${dim})*${ratio}:0`;
+      const baseVf = `crop=w='if(gt(iw/ih,1),ih,iw)':h='if(gt(iw/ih,1),ih,iw)':x='(iw-out_w)*${ratio.toFixed(3)}':y='(ih-out_h)/2',scale=${dim}:${dim}:flags=fast_bilinear,setsar=1`;
+      const vfStr = wmFilter ? `${baseVf},${wmFilter}` : baseVf;
 
       ffmpegArgs.push(
         '-vf',
@@ -688,8 +697,8 @@ export async function handleRenderLocalClip(
       );
     } else {
       const vfStr = wmFilter
-        ? `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,${wmFilter}`
-        : `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black`;
+        ? `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${wmFilter}`
+        : `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
 
       ffmpegArgs.push(
         '-vf',
@@ -704,10 +713,51 @@ export async function handleRenderLocalClip(
 
     await execFileAsync('/usr/bin/ffmpeg', ffmpegArgs, { timeout: ffmpegTimeoutMs });
 
-    const outputPath = fs.existsSync(finalClipPath) ? finalClipPath : sourceFilePath;
+    if (!fs.existsSync(finalClipPath)) {
+      throw new Error('FFmpeg gagal menghasilkan file klip final');
+    }
     const fileName = `driaclip_${quality}_${safeTitle}.mp4`;
 
-    return { filePath: outputPath, fileName, cleanup };
+    return { filePath: finalClipPath, fileName, cleanup };
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
+}
+
+/**
+ * Remuxes a browser-recorded WebM/MP4 blob into a faststart, 1-second-keyframe seekable MP4
+ */
+export async function handleRemuxToSeekableMp4(
+  inputFilePath: string,
+  title: string = 'clip'
+): Promise<{ filePath: string; fileName: string; cleanup: () => void }> {
+  const safeTitle = (String(title) || 'clip').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30);
+  const clipId = `remux_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const finalClipPath = path.join(CACHE_DIR, `${clipId}_final.mp4`);
+
+  const cleanup = () => {
+    try {
+      if (fs.existsSync(finalClipPath)) fs.unlinkSync(finalClipPath);
+    } catch {}
+  };
+
+  try {
+    await execFileAsync(
+      '/usr/bin/ffmpeg',
+      [
+        '-y',
+        '-i',
+        inputFilePath,
+        '-map',
+        '0:v:0',
+        '-map',
+        '0:a?',
+        ...getBaseEncoderArgs(finalClipPath),
+      ],
+      { timeout: 180000 }
+    );
+    return { filePath: finalClipPath, fileName: `driaclip_${safeTitle}.mp4`, cleanup };
   } catch (err) {
     cleanup();
     throw err;

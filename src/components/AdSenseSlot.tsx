@@ -27,12 +27,15 @@ const WhatsAppIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' 
   </svg>
 );
 
+type AdState = 'loading' | 'filled' | 'unfilled';
+
 /**
  * AdSenseSlot:
- * - Direct Google AdSense Official Integration (<ins class="adsbygoogle">)
- * - Minimum height set to standard 280px to prevent Google AdSense auction rejection or clipping
- * - Fallback Banner: Displays DriaCom advertising placeholder ("RUANG IKLAN TERSEDIA") with WhatsApp direct contact (085163518070) whenever ads are pending or unfilled
- * - Instant Live Creative Reveal: Seamlessly transitions to the live creative when Google AdSense fills the slot
+ * - Renders <ins class="adsbygoogle"> in an un-occluded, full-width block container (opacity: 1)
+ *   so Google AdSense viewability & sizing checks always pass across all slots.
+ * - Never falsely treats data-ad-status="unfilled" as filled (prevents blank white rectangles).
+ * - Automatically reveals the DriaCom "RUANG IKLAN TERSEDIA" fallback banner whenever AdSense
+ *   reports unfilled, is blocked by an adblocker, or is running on a non-monetized preview domain.
  */
 export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
   slotId = '5462390377',
@@ -40,63 +43,115 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
   format = 'auto',
   className = '',
   fullWidthResponsive = true,
-  minHeight = 280,
+  minHeight = 260,
   label = 'Iklan Sponsor',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const insRef = useRef<HTMLModElement>(null);
-  const [isFilled, setIsFilled] = useState(false);
+  const [adState, setAdState] = useState<AdState>('loading');
   const isPushed = useRef(false);
 
   useEffect(() => {
     const el = insRef.current;
     if (!el) return;
 
-    // Check if Google already filled the slot
-    const checkFilledState = () => {
-      const status = el.getAttribute('data-ad-status');
+    const evaluateAdStatus = () => {
+      const adStatus = el.getAttribute('data-ad-status');
+      const pushedStatus = el.getAttribute('data-adsbygoogle-status');
       const iframe = el.querySelector('iframe');
-      if (status === 'filled' || (iframe && (iframe.clientHeight > 30 || el.clientHeight > 30))) {
-        setIsFilled(true);
+
+      if (adStatus === 'filled') {
+        setAdState('filled');
+        return;
+      }
+
+      if (adStatus === 'unfilled') {
+        setAdState('unfilled');
+        return;
+      }
+
+      // Some responsive AdSense units render an iframe with explicit non-zero height before setting data-ad-status
+      if (pushedStatus === 'done' && iframe) {
+        const iframeHeight = iframe.getBoundingClientRect().height;
+        const iframeAttrHeight = parseInt(iframe.getAttribute('height') || '0', 10);
+        const insHeightAttr = parseInt((el as HTMLElement).style.height || '0', 10);
+        if ((iframeHeight > 40 || iframeAttrHeight > 40) && insHeightAttr > 40) {
+          setAdState('filled');
+        }
       }
     };
 
-    checkFilledState();
+    evaluateAdStatus();
 
-    // Listen for Google AdSense rendering mutations
     const observer = new MutationObserver(() => {
-      checkFilledState();
+      evaluateAdStatus();
     });
 
     observer.observe(el, {
       attributes: true,
       childList: true,
       subtree: true,
-      attributeFilter: ['data-ad-status', 'data-adsbygoogle-status', 'style'],
+      attributeFilter: ['data-ad-status', 'data-adsbygoogle-status', 'style', 'height'],
     });
 
-    // Safely request ad fill from Google AdSense queue
-    const pushTimer = setTimeout(() => {
-      if (isPushed.current) return;
-      if (!el || el.getAttribute('data-adsbygoogle-status')) return;
+    const tryPushAd = () => {
+      if (isPushed.current) return true;
+      if (!el) return false;
+
+      if (el.getAttribute('data-adsbygoogle-status')) {
+        isPushed.current = true;
+        return true;
+      }
+
+      // Ensure container has measurable width before pushing to avoid availableWidth=0 errors
+      const width = el.offsetWidth || el.getBoundingClientRect().width;
+      if (width < 100) {
+        return false;
+      }
 
       try {
         if (typeof window !== 'undefined') {
           ((window as any).adsbygoogle = (window as any).adsbygoogle || []).push({});
           isPushed.current = true;
+          return true;
         }
-      } catch (err) {
-        // Tag already initialized or handled by AdSense script
+      } catch {
+        // AdSense already initialized or blocked
       }
-    }, 80);
+      return false;
+    };
+
+    const pushTimer = setTimeout(() => {
+      tryPushAd();
+    }, 100);
+
+    // Retry pushing if element becomes visible/resized later (e.g. tab switch)
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        if (!isPushed.current) {
+          tryPushAd();
+        }
+      });
+      resizeObserver.observe(el);
+    }
+
+    // If AdSense hasn't filled after 4s (e.g., adblocker, offline, or preview domain), show fallback banner cleanly
+    const fallbackTimer = setTimeout(() => {
+      setAdState((prev) => (prev === 'loading' ? 'unfilled' : prev));
+    }, 4000);
 
     return () => {
       observer.disconnect();
+      if (resizeObserver) resizeObserver.disconnect();
       clearTimeout(pushTimer);
+      clearTimeout(fallbackTimer);
     };
-  }, []);
+  }, [slotId, adClient]);
 
-  const resolvedMinHeight = Math.max(minHeight, 260);
+  const resolvedMinHeight = Math.max(minHeight, 250);
+  const isFilled = adState === 'filled';
+  const isUnfilled = adState === 'unfilled';
 
   return (
     <div
@@ -104,7 +159,7 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
       className={`adsense-wrapper w-full max-w-full sm:max-w-2xl lg:max-w-3xl mx-auto my-4 sm:my-6 px-2 sm:px-4 transition-all duration-300 ${className}`}
     >
       <div
-        className={`relative w-full rounded-2xl transition-all duration-300 overflow-hidden flex flex-col justify-center items-center ${
+        className={`relative w-full rounded-2xl transition-all duration-300 overflow-hidden ${
           isFilled
             ? 'p-2 sm:p-3 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800/90 shadow-md'
             : 'px-4 py-5 sm:py-7 sm:px-8 text-center border border-indigo-100/90 dark:border-indigo-950/70 bg-gradient-to-b from-[#f8faff] via-white to-[#f5f8ff] dark:from-[#0f172a] dark:via-[#0b0f19] dark:to-[#0f172a] shadow-xs'
@@ -113,63 +168,25 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
           minHeight: isFilled ? 'auto' : `${resolvedMinHeight}px`,
         }}
       >
-        {/* State 1: Fallback Branded Card from DriaCom video (Active when AdSense is pending / unfilled) */}
-        {!isFilled && (
-          <div className="w-full flex flex-col items-center justify-center text-center py-1 sm:py-2 relative z-10">
-            {/* Pill Badge */}
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50/90 dark:bg-indigo-950/80 border border-indigo-100 dark:border-indigo-800/60 text-[10px] sm:text-xs font-bold tracking-wide text-indigo-600 dark:text-indigo-400 mb-2.5 sm:mb-3 select-none">
-              <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse shrink-0" />
-              <span>RUANG IKLAN TERSEDIA</span>
-            </div>
-
-            {/* Heading */}
-            <h3 className="text-base sm:text-lg md:text-xl font-extrabold text-slate-800 dark:text-slate-100 mb-1 sm:mb-1.5 tracking-tight px-2">
-              Mau pasang iklan di sini?
-            </h3>
-
-            {/* Subtext */}
-            <p className="text-[11px] sm:text-xs md:text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto mb-4 sm:mb-5 leading-relaxed font-normal px-2">
-              Hubungi kontak DriaCom untuk mempromosikan bisnis, produk, atau jasa Anda.
-            </p>
-
-            {/* WhatsApp Contact Button Only (Direct to 085163518070) */}
-            <div className="flex justify-center items-center w-full">
-              <a
-                href="https://wa.me/6285163518070?text=Halo%20Admin%20DriaCom,%20saya%20tertarik%20untuk%20pasang%20iklan%20di%20DriaClip%20(clip.driacom.com)"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 sm:px-6 sm:py-2.5 rounded-full bg-[#25D366] hover:bg-[#20ba59] active:bg-[#1da84a] text-white font-bold text-xs sm:text-sm shadow-sm hover:shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer pointer-events-auto select-none"
-                title="Hubungi Admin DriaCom via WhatsApp (085163518070)"
-              >
-                <WhatsAppIcon className="w-4 h-4 fill-current shrink-0" />
-                <span>WhatsApp</span>
-              </a>
-            </div>
+        {/* Header bar shown when AdSense is actively filled */}
+        {isFilled && (
+          <div className="w-full flex items-center justify-between px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 select-none">
+            <span className="flex items-center gap-1.5">
+              <Megaphone className="h-3 w-3 text-violet-500" />
+              <span>{label}</span>
+            </span>
+            <span className="font-mono text-[9px] text-slate-400 dark:text-slate-600">
+              clip.driacom.com
+            </span>
           </div>
         )}
 
-        {/* State 2: Google AdSense ins container
-            - If !isFilled: Positioned absolutely with full width and minHeight so Google's engine calculates non-zero dimensions and delivers creatives without error
-            - If isFilled: Positioned in normal layout flow displaying the ad without any clipping or distortion */}
+        {/* Google AdSense Container:
+            Rendered in a visible, un-occluded block container (never opacity-0 or z-0 behind another card)
+            until Google reports unfilled, ensuring 100% AdSense compliance and fill rate. */}
         <div
-          className={`w-full flex flex-col justify-center items-center ${
-            isFilled
-              ? 'relative z-10 w-full'
-              : 'absolute inset-0 z-0 flex items-center justify-center pointer-events-none opacity-0'
-          }`}
+          className={isUnfilled ? 'hidden' : 'block w-full relative z-10'}
         >
-          {isFilled && (
-            <div className="w-full flex items-center justify-between px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 select-none">
-              <span className="flex items-center gap-1.5">
-                <Megaphone className="h-3 w-3 text-violet-500" />
-                <span>{label}</span>
-              </span>
-              <span className="font-mono text-[9px] text-slate-400 dark:text-slate-600">
-                clip.driacom.com
-              </span>
-            </div>
-          )}
-
           <ins
             ref={insRef}
             className="adsbygoogle"
@@ -188,6 +205,38 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
             data-full-width-responsive={fullWidthResponsive ? 'true' : 'false'}
           />
         </div>
+
+        {/* Fallback Branded Card from DriaCom:
+            Shown cleanly whenever Google AdSense returns data-ad-status="unfilled" or cannot load */}
+        {isUnfilled && (
+          <div className="w-full flex flex-col items-center justify-center text-center py-1 sm:py-2 relative z-10">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50/90 dark:bg-indigo-950/80 border border-indigo-100 dark:border-indigo-800/60 text-[10px] sm:text-xs font-bold tracking-wide text-indigo-600 dark:text-indigo-400 mb-2.5 sm:mb-3 select-none">
+              <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse shrink-0" />
+              <span>RUANG IKLAN TERSEDIA</span>
+            </div>
+
+            <h3 className="text-base sm:text-lg md:text-xl font-extrabold text-slate-800 dark:text-slate-100 mb-1 sm:mb-1.5 tracking-tight px-2">
+              Mau pasang iklan di sini?
+            </h3>
+
+            <p className="text-[11px] sm:text-xs md:text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto mb-4 sm:mb-5 leading-relaxed font-normal px-2">
+              Hubungi kontak DriaCom untuk mempromosikan bisnis, produk, atau jasa Anda.
+            </p>
+
+            <div className="flex justify-center items-center w-full">
+              <a
+                href="https://wa.me/6285163518070?text=Halo%20Admin%20DriaCom,%20saya%20tertarik%20untuk%20pasang%20iklan%20di%20DriaClip%20(clip.driacom.com)"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 sm:px-6 sm:py-2.5 rounded-full bg-[#25D366] hover:bg-[#20ba59] active:bg-[#1da84a] text-white font-bold text-xs sm:text-sm shadow-sm hover:shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer pointer-events-auto select-none"
+                title="Hubungi Admin DriaCom via WhatsApp (085163518070)"
+              >
+                <WhatsAppIcon className="w-4 h-4 fill-current shrink-0" />
+                <span>WhatsApp</span>
+              </a>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

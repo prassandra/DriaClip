@@ -866,9 +866,9 @@ export async function fixWebmDuration(blob: Blob, durationMs: number): Promise<B
     const dataView = new DataView(buffer);
     const bytes = new Uint8Array(buffer);
 
-    // Scan first 4KB for Segment Info (0x1549A966)
+    // Scan first 8KB for Segment Info (0x1549A966)
     let infoOffset = -1;
-    const maxSearch = Math.min(bytes.length - 8, 4096);
+    const maxSearch = Math.min(bytes.length - 8, 8192);
 
     for (let i = 0; i < maxSearch; i++) {
       if (bytes[i] === 0x15 && bytes[i + 1] === 0x49 && bytes[i + 2] === 0xa9 && bytes[i + 3] === 0x66) {
@@ -883,7 +883,7 @@ export async function fixWebmDuration(blob: Blob, durationMs: number): Promise<B
 
     // Inside Info, look for Duration element (0x4489)
     let durationOffset = -1;
-    for (let i = infoOffset; i < Math.min(infoOffset + 300, bytes.length - 8); i++) {
+    for (let i = infoOffset; i < Math.min(infoOffset + 400, bytes.length - 8); i++) {
       if (bytes[i] === 0x44 && bytes[i + 1] === 0x89) {
         durationOffset = i;
         break;
@@ -891,7 +891,6 @@ export async function fixWebmDuration(blob: Blob, durationMs: number): Promise<B
     }
 
     if (durationOffset !== -1) {
-      // Duration tag found: check size (0x84 = 4 bytes, 0x88 = 8 bytes)
       const sizeByte = bytes[durationOffset + 2];
       if (sizeByte === 0x84) {
         dataView.setFloat32(durationOffset + 3, durationMs, false);
@@ -901,32 +900,8 @@ export async function fixWebmDuration(blob: Blob, durationMs: number): Promise<B
       return new Blob([buffer], { type: blob.type || 'video/webm' });
     }
 
-    // If Duration tag is not in Info, insert 0x44 0x89 0x88 [8 bytes float64] into Info
-    const durationTag = new Uint8Array(11);
-    durationTag[0] = 0x44;
-    durationTag[1] = 0x89;
-    durationTag[2] = 0x88;
-    const tagView = new DataView(durationTag.buffer);
-    tagView.setFloat64(3, durationMs, false);
-
-    // Insert location: right after Info element ID and length
-    // Read Info length (variable length int)
-    let infoLenOffset = infoOffset + 4;
-    let infoLenBytes = 1;
-    const firstLenByte = bytes[infoLenOffset];
-    if (firstLenByte & 0x80) infoLenBytes = 1;
-    else if (firstLenByte & 0x40) infoLenBytes = 2;
-    else if (firstLenByte & 0x20) infoLenBytes = 3;
-    else if (firstLenByte & 0x10) infoLenBytes = 4;
-
-    const insertPos = infoLenOffset + infoLenBytes;
-
-    const newBuffer = new Uint8Array(buffer.byteLength + 11);
-    newBuffer.set(bytes.subarray(0, insertPos), 0);
-    newBuffer.set(durationTag, insertPos);
-    newBuffer.set(bytes.subarray(insertPos), insertPos + 11);
-
-    return new Blob([newBuffer], { type: blob.type || 'video/webm' });
+    // Do not insert raw bytes without rewriting EBML parent sizes (inserting corrupts container seeking)
+    return blob;
   } catch (err) {
     console.warn('fixWebmDuration fallback:', err);
     return blob;
@@ -1202,7 +1177,27 @@ export async function renderClipBlob(
 
       recorder.onstop = async () => {
         let finalBlob = new Blob(chunks, { type: mimeType });
-        if (chosenExt === 'webm' || mimeType.includes('webm')) {
+        let finalExt: 'mp4' | 'webm' = chosenExt;
+
+        // Remux browser-recorded stream to a seekable faststart MP4 via server FFmpeg if reachable
+        if (finalBlob.size > 0 && finalBlob.size <= 25 * 1024 * 1024) {
+          try {
+            const remuxRes = await fetch('/api/remux-mp4', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/octet-stream' },
+              body: finalBlob,
+            });
+            if (remuxRes.ok) {
+              const remuxedBlob = await remuxRes.blob();
+              if (remuxedBlob.size > 1000) {
+                finalBlob = remuxedBlob;
+                finalExt = 'mp4';
+              }
+            }
+          } catch {}
+        }
+
+        if (finalExt === 'webm' || finalBlob.type.includes('webm')) {
           try {
             finalBlob = await fixWebmDuration(finalBlob, targetDuration * 1000);
           } catch (e) {
@@ -1219,7 +1214,7 @@ export async function renderClipBlob(
           audioCtx.close().catch(() => {});
         }
 
-        resolve({ blob: finalBlob, url: blobUrl, size: finalBlob.size, extension: chosenExt });
+        resolve({ blob: finalBlob, url: blobUrl, size: finalBlob.size, extension: finalExt });
       };
 
       // Synchronous, non-blocking frame drawing
@@ -1407,7 +1402,7 @@ export async function downloadServerRenderedClip(
       endTime: clip.endTime,
       aspectRatio: clip.aspectRatio,
       verticalStyle: clip.verticalStyle,
-      cropPositionX: 50,
+      cropPositionX: clip.cropPositionX ?? 50,
       zoomOutPercent: clip.zoomOutPercent ?? 20,
       trackingKeyframes: clip.trackingKeyframes,
       quality: clip.exportQuality || '1080p',
@@ -1434,17 +1429,22 @@ export async function downloadServerRenderedClip(
   return { blob, url };
 }
 
-/**
- * Downloads a genuine MP4 clip rendered server-side from local file/blob via ffmpeg
- */
-export async function downloadServerRenderedLocalClip(
-  clip: GeneratedClip,
-  blobOrFile: Blob | File
-): Promise<{ blob: Blob; url: string }> {
-  // If file is larger than 25MB, upload in 8MB chunks to bypass cloud proxy payload caps completely
-  if (blobOrFile.size > 25 * 1024 * 1024) {
+// Cache server uploadIds per local File/Blob so Klip 2, Klip 3, etc. skip re-uploading completely
+const uploadedSourceIdCache = new WeakMap<Blob, Promise<string>>();
+
+async function uploadSourceChunksOnce(
+  blobOrFile: Blob | File,
+  onProgress?: (percent: number) => void
+): Promise<string> {
+  const existing = uploadedSourceIdCache.get(blobOrFile);
+  if (existing) {
+    onProgress?.(55);
+    return existing;
+  }
+
+  const uploadPromise = (async () => {
     const CHUNK_SIZE = 8 * 1024 * 1024;
-    const totalChunks = Math.ceil(blobOrFile.size / CHUNK_SIZE);
+    const totalChunks = Math.max(1, Math.ceil(blobOrFile.size / CHUNK_SIZE));
     const uploadId = `chunk_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
     for (let i = 0; i < totalChunks; i++) {
@@ -1466,67 +1466,132 @@ export async function downloadServerRenderedLocalClip(
       if (!chunkRes.ok) {
         throw new Error('Gagal mengunggah potongan video ke server');
       }
+
+      const uploadPct = 10 + Math.round(((i + 1) / totalChunks) * 45);
+      onProgress?.(uploadPct);
     }
 
-    const renderRes = await fetch('/api/render-chunked-clip', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        uploadId,
-        startTime: clip.startTime,
-        endTime: clip.endTime,
-        aspectRatio: clip.aspectRatio,
-        verticalStyle: clip.verticalStyle,
-        cropPositionX: clip.cropPositionX ?? 50,
-        zoomOutPercent: clip.zoomOutPercent ?? 20,
-        quality: clip.exportQuality || '720p',
-        title: clip.title || 'clip',
-        watermark: clip.watermark !== false,
-        watermarkText: clip.watermarkText || 'DriaClip',
-        watermarkPosition: clip.watermarkPosition || 'safe-top-left',
-        watermarkStyle: clip.watermarkStyle || 'neon-glow',
-      }),
+    return uploadId;
+  })();
+
+  uploadedSourceIdCache.set(blobOrFile, uploadPromise);
+  try {
+    return await uploadPromise;
+  } catch (err) {
+    uploadedSourceIdCache.delete(blobOrFile);
+    throw err;
+  }
+}
+
+/**
+ * Downloads a genuine MP4 clip rendered server-side from local file/blob via ffmpeg.
+ * Caches uploads > 2MB on the server across sequential clip downloads and emits live progress.
+ */
+export async function downloadServerRenderedLocalClip(
+  clip: GeneratedClip,
+  blobOrFile: Blob | File,
+  onProgress?: (percent: number) => void
+): Promise<{ blob: Blob; url: string }> {
+  // For files > 2MB, use chunked upload + server cache so Klip 2..N don't re-upload
+  if (blobOrFile.size > 2 * 1024 * 1024) {
+    onProgress?.(10);
+
+    const runChunkedRender = async (allowRetry: boolean): Promise<{ blob: Blob; url: string }> => {
+      const uploadId = await uploadSourceChunksOnce(blobOrFile, onProgress);
+
+      let fakeProgress = 60;
+      onProgress?.(fakeProgress);
+      const progressTimer = setInterval(() => {
+        fakeProgress = Math.min(94, fakeProgress + 3);
+        onProgress?.(fakeProgress);
+      }, 450);
+
+      try {
+        const renderRes = await fetch('/api/render-chunked-clip', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            uploadId,
+            startTime: clip.startTime,
+            endTime: clip.endTime,
+            aspectRatio: clip.aspectRatio,
+            verticalStyle: clip.verticalStyle,
+            cropPositionX: clip.cropPositionX ?? 50,
+            zoomOutPercent: clip.zoomOutPercent ?? 20,
+            quality: clip.exportQuality || '720p',
+            title: clip.title || 'clip',
+            watermark: clip.watermark !== false,
+            watermarkText: clip.watermarkText || 'DriaClip',
+            watermarkPosition: clip.watermarkPosition || 'safe-top-left',
+            watermarkStyle: clip.watermarkStyle || 'neon-glow',
+          }),
+        });
+
+        if (renderRes.status === 404 && allowRetry) {
+          uploadedSourceIdCache.delete(blobOrFile);
+          clearInterval(progressTimer);
+          return runChunkedRender(false);
+        }
+
+        if (!renderRes.ok) {
+          const err = await renderRes.json().catch(() => ({}));
+          throw new Error(err.details || err.error || 'Gagal memproses klip video besar');
+        }
+
+        onProgress?.(98);
+        const blob = await renderRes.blob();
+        const url = URL.createObjectURL(blob);
+        onProgress?.(100);
+        return { blob, url };
+      } finally {
+        clearInterval(progressTimer);
+      }
+    };
+
+    return runChunkedRender(true);
+  }
+
+  onProgress?.(35);
+  let smallPct = 40;
+  const smallTimer = setInterval(() => {
+    smallPct = Math.min(92, smallPct + 6);
+    onProgress?.(smallPct);
+  }, 300);
+
+  try {
+    const params = new URLSearchParams({
+      startTime: String(clip.startTime),
+      endTime: String(clip.endTime),
+      aspectRatio: clip.aspectRatio,
+      verticalStyle: clip.verticalStyle,
+      cropPositionX: String(clip.cropPositionX ?? 50),
+      zoomOutPercent: String(clip.zoomOutPercent ?? 20),
+      quality: clip.exportQuality || '720p',
+      title: clip.title || 'clip',
+      watermark: String(clip.watermark !== false),
+      watermarkText: clip.watermarkText || 'DriaClip',
+      watermarkPosition: clip.watermarkPosition || 'safe-top-left',
+      watermarkStyle: clip.watermarkStyle || 'neon-glow',
     });
 
-    if (!renderRes.ok) {
-      const err = await renderRes.json().catch(() => ({}));
-      throw new Error(err.details || err.error || 'Gagal memproses klip video besar');
+    const res = await fetch(`/api/render-local-clip?${params.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: blobOrFile,
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.details || err.error || 'Gagal memproses klip video lokal');
     }
 
-    const blob = await renderRes.blob();
+    const blob = await res.blob();
     const url = URL.createObjectURL(blob);
+    onProgress?.(100);
     return { blob, url };
+  } finally {
+    clearInterval(smallTimer);
   }
-
-  const params = new URLSearchParams({
-    startTime: String(clip.startTime),
-    endTime: String(clip.endTime),
-    aspectRatio: clip.aspectRatio,
-    verticalStyle: clip.verticalStyle,
-    cropPositionX: String(clip.cropPositionX ?? 50),
-    zoomOutPercent: String(clip.zoomOutPercent ?? 20),
-    quality: clip.exportQuality || '720p',
-    title: clip.title || 'clip',
-    watermark: String(clip.watermark !== false),
-    watermarkText: clip.watermarkText || 'DriaClip',
-    watermarkPosition: clip.watermarkPosition || 'safe-top-left',
-    watermarkStyle: clip.watermarkStyle || 'neon-glow',
-  });
-
-  const res = await fetch(`/api/render-local-clip?${params.toString()}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/octet-stream' },
-    body: blobOrFile,
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.details || err.error || 'Gagal memproses klip video lokal');
-  }
-
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  return { blob, url };
 }
 
 /**

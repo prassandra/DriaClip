@@ -4,7 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import { createServer as createViteServer, ViteDevServer } from 'vite';
-import { handleRenderClip, handleRenderLocalClip } from './src/server/clipRenderer.ts';
+import { handleRenderClip, handleRenderLocalClip, handleRemuxToSeekableMp4 } from './src/server/clipRenderer.ts';
 
 const app = express();
 const PORT = 3000;
@@ -25,6 +25,26 @@ const UPLOAD_TMP_DIR = path.join(os.tmpdir(), 'driaclip_uploads');
 if (!fs.existsSync(UPLOAD_TMP_DIR)) {
   fs.mkdirSync(UPLOAD_TMP_DIR, { recursive: true });
 }
+
+// Sweep temporary uploaded sources & cached clips older than 30 minutes
+const TEMP_TTL_MS = 30 * 60 * 1000;
+setInterval(() => {
+  const now = Date.now();
+  for (const dir of [UPLOAD_TMP_DIR, path.join(os.tmpdir(), 'driaclip_cache')]) {
+    try {
+      if (!fs.existsSync(dir)) continue;
+      for (const file of fs.readdirSync(dir)) {
+        const full = path.join(dir, file);
+        try {
+          const stat = fs.statSync(full);
+          if (now - stat.mtimeMs > TEMP_TTL_MS) {
+            fs.unlinkSync(full);
+          }
+        } catch {}
+      }
+    } catch {}
+  }
+}, 10 * 60 * 1000).unref();
 
 /**
  * High-performance backend route for genuine MP4 clipping and aspect ratio transformation
@@ -138,7 +158,9 @@ app.post('/api/upload-chunk', (req, res) => {
 });
 
 /**
- * Route to render video previously uploaded via chunked upload
+ * Route to render video previously uploaded via chunked upload.
+ * Keeps the uploaded source file cached in UPLOAD_TMP_DIR until TTL expiry
+ * so downloading Klip 2, Klip 3, etc. skips re-uploading completely.
  */
 app.post('/api/render-chunked-clip', async (req, res) => {
   try {
@@ -153,12 +175,15 @@ app.post('/api/render-chunked-clip', async (req, res) => {
       return res.status(404).json({ error: 'File video tidak ditemukan di server' });
     }
 
+    // Refresh mtime so active source stays cached across sequential clip downloads
+    try {
+      const now = new Date();
+      fs.utimesSync(targetPath, now, now);
+    } catch {}
+
     const { filePath, fileName, cleanup } = await handleRenderLocalClip(targetPath, options);
 
     res.download(filePath, fileName, () => {
-      try {
-        if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
-      } catch {}
       cleanup();
     });
   } catch (err: any) {
@@ -168,6 +193,44 @@ app.post('/api/render-chunked-clip', async (req, res) => {
       details: err?.message || String(err),
     });
   }
+});
+
+/**
+ * Route to remux a browser-recorded WebM/MP4 blob into a seekable faststart MP4
+ */
+app.post('/api/remux-mp4', (req, res) => {
+  const remuxId = `remux_in_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const inputPath = path.join(UPLOAD_TMP_DIR, `${remuxId}.webm`);
+  const writeStream = fs.createWriteStream(inputPath);
+
+  req.pipe(writeStream);
+
+  writeStream.on('finish', async () => {
+    try {
+      const { filePath, fileName, cleanup } = await handleRemuxToSeekableMp4(
+        inputPath,
+        (req.query.title as string) || 'clip'
+      );
+      res.download(filePath, fileName, () => {
+        try {
+          if (fs.existsSync(inputPath)) fs.unlinkSync(inputPath);
+        } catch {}
+        cleanup();
+      });
+    } catch (err: any) {
+      try {
+        if (fs.existsSync(inputPath)) fs.unlinkSync(inputPath);
+      } catch {}
+      res.status(500).json({ error: 'Gagal remux klip ke MP4', details: err?.message || String(err) });
+    }
+  });
+
+  writeStream.on('error', () => {
+    try {
+      if (fs.existsSync(inputPath)) fs.unlinkSync(inputPath);
+    } catch {}
+    res.status(500).json({ error: 'Gagal menerima stream remux' });
+  });
 });
 
 const COOKIES_PATH = path.resolve(process.cwd(), 'cookies.txt');
