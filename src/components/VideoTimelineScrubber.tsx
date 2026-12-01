@@ -302,7 +302,7 @@ export const VideoTimelineScrubber: React.FC<VideoTimelineScrubberProps> = ({
           </div>
         </div>
 
-        <AdSenseSlot slotId="1116459861" />
+        <AdSenseSlot slotId="5462390377" />
       </div>
     );
   }

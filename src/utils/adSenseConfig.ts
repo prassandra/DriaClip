@@ -61,6 +61,7 @@ export function resolveAdSlotConfig(
       minContainerWidth: 120,
       style: {
         display: 'block',
+        width: '100%',
         padding: 0,
       },
       dataAdFormat: 'auto',
@@ -75,9 +76,21 @@ export function resolveAdSlotConfig(
     minContainerWidth: 160,
     style: {
       display: 'block',
+      width: '100%',
       padding: 0,
     },
     dataAdFormat: 'auto',
     dataFullWidthResponsive: 'true',
   };
+}
+
+export const RESPONSIVE_MAIN_AD_SLOTS = [
+  ADSENSE_SLOTS.billboard,
+  ADSENSE_SLOTS.sideBanner,
+] as const;
+
+export function getDefaultResponsiveGridSlots(columns: 2 | 3): string[] {
+  return columns === 3
+    ? [ADSENSE_SLOTS.billboard, ADSENSE_SLOTS.sideBanner, ADSENSE_SLOTS.billboard]
+    : [ADSENSE_SLOTS.billboard, ADSENSE_SLOTS.sideBanner];
 }

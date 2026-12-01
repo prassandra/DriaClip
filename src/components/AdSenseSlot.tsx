@@ -3,6 +3,7 @@ import {
   ADSENSE_CLIENT,
   ADSENSE_SLOTS,
   AdSlotVariant,
+  getDefaultResponsiveGridSlots,
   resolveAdSlotConfig,
 } from '../utils/adSenseConfig';
 
@@ -36,139 +37,116 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const insRef = useRef<HTMLModElement>(null);
-  const isPushed = useRef(false);
-  const [isActivated, setIsActivated] = useState(eager);
+  const [isActivated, setIsActivated] = useState(false);
 
   const resolved = useMemo(
     () => resolveAdSlotConfig(slotId, variant),
     [slotId, variant]
   );
 
-  // Step 1: Activate <ins> mount only when eager OR approaching viewport (450px prefetch)
+  // Step 1: Mount <ins class="adsbygoogle"> ONLY when visible, container width >= minContainerWidth,
+  // and either eager=true or within 150px of the viewport. This guarantees every mounted <ins>
+  // is immediately pushable and never sits hidden/narrow in the DOM stealing another slot's push.
   useEffect(() => {
-    if (eager) {
-      setIsActivated(true);
-      return;
-    }
-
+    setIsActivated(false);
     const wrapper = containerRef.current;
     if (!wrapper) return;
 
-    const checkNearViewport = () => {
+    let isNearViewport = eager;
+    let resizeObserver: ResizeObserver | null = null;
+    let intersectionObserver: IntersectionObserver | null = null;
+    let rafId: number | null = null;
+    let cancelled = false;
+
+    const tryActivate = () => {
+      if (cancelled || !isNearViewport) return false;
       const cs = getComputedStyle(wrapper);
       if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      const rect = wrapper.getBoundingClientRect();
+      if (rect.width < resolved.minContainerWidth) return false;
+      setIsActivated(true);
+      intersectionObserver?.disconnect();
+      resizeObserver?.disconnect();
+      return true;
+    };
+
+    if (!eager) {
       const r = wrapper.getBoundingClientRect();
       const vh = window.innerHeight || 900;
-      return r.width > 0 && r.top <= vh + 450 && r.bottom >= -450;
-    };
-
-    if (checkNearViewport()) {
-      setIsActivated(true);
-      return;
+      if (r.top <= vh + 150 && r.bottom >= -150) {
+        isNearViewport = true;
+      }
     }
 
-    if (typeof IntersectionObserver === 'undefined') {
-      setIsActivated(true);
-      return;
+    if (tryActivate()) {
+      return () => {
+        cancelled = true;
+      };
     }
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            const cs = getComputedStyle(wrapper);
-            if (cs.display !== 'none' && cs.visibility !== 'hidden') {
-              setIsActivated(true);
-              observer.disconnect();
+    if (!isNearViewport && typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              isNearViewport = true;
+              tryActivate();
+              break;
             }
           }
-        }
-      },
-      { rootMargin: '450px 0px' }
-    );
-    observer.observe(wrapper);
+        },
+        { rootMargin: '150px 0px' }
+      );
+      intersectionObserver.observe(wrapper);
+    }
 
-    return () => observer.disconnect();
-  }, [eager]);
-
-  // Step 2: Once <ins> is mounted in DOM, verify measurable width and push to adsbygoogle queue
-  useEffect(() => {
-    if (!isActivated) return;
-    isPushed.current = false;
-
-    const el = insRef.current;
-    const wrapper = containerRef.current;
-    if (!el || !wrapper) return;
-
-    const tryPushAd = () => {
-      if (isPushed.current) return true;
-      if (!el || !wrapper) return false;
-
-      if (el.getAttribute('data-adsbygoogle-status') || el.childElementCount > 0) {
-        isPushed.current = true;
-        return true;
-      }
-
-      const cs = getComputedStyle(el);
-      const wrapCs = getComputedStyle(wrapper);
-      if (
-        cs.display === 'none' ||
-        cs.visibility === 'hidden' ||
-        wrapCs.display === 'none' ||
-        wrapCs.visibility === 'hidden'
-      ) {
-        return false;
-      }
-
-      const rect = el.getBoundingClientRect();
-      const wrapRect = wrapper.getBoundingClientRect();
-      const effectiveWidth = Math.max(rect.width, wrapRect.width);
-      if (effectiveWidth < resolved.minContainerWidth) {
-        return false;
-      }
-
-      try {
-        if (typeof window !== 'undefined') {
-          ((window as any).adsbygoogle = (window as any).adsbygoogle || []).push({});
-          isPushed.current = true;
-          return true;
-        }
-      } catch {
-        // AdSense already initialized or unavailable
-      }
-      return false;
-    };
-
-    let resizeObserver: ResizeObserver | null = null;
-    let resizeRafId: number | null = null;
-
-    const pushTimer = setTimeout(() => {
-      if (tryPushAd()) return;
-
-      if (typeof ResizeObserver !== 'undefined') {
-        resizeObserver = new ResizeObserver(() => {
-          if (isPushed.current) {
-            resizeObserver?.disconnect();
-            return;
-          }
-          if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
-          resizeRafId = requestAnimationFrame(() => {
-            resizeRafId = null;
-            if (!isPushed.current && tryPushAd()) {
-              resizeObserver?.disconnect();
-            }
-          });
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          tryActivate();
         });
-        resizeObserver.observe(wrapper);
-      }
-    }, 50);
+      });
+      resizeObserver.observe(wrapper);
+    }
 
     return () => {
-      clearTimeout(pushTimer);
-      if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
-      if (resizeObserver) resizeObserver.disconnect();
+      cancelled = true;
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      intersectionObserver?.disconnect();
+      resizeObserver?.disconnect();
     };
-  }, [isActivated, resolved.slotId, resolved.variant, resolved.minContainerWidth, adClient]);
+  }, [eager, resolved.slotId, resolved.variant, resolved.minContainerWidth]);
+
+  // Step 2: Synchronously queue adsbygoogle.push({}) as soon as <ins> commits to the DOM.
+  // Maintain a strict 1:1 ratio of mounted <ins> elements to push({}) calls.
+  useEffect(() => {
+    if (!isActivated) return;
+    const el = insRef.current;
+    if (!el) return;
+    if (el.dataset.driaclipPushed === '1') return;
+
+    const currentStatus = el.getAttribute('data-adsbygoogle-status');
+    const hasUnpushedInDom =
+      document.querySelectorAll(
+        'ins.adsbygoogle[data-ad-client]:not([data-adsbygoogle-status])'
+      ).length > 0;
+
+    if (currentStatus && !hasUnpushedInDom) {
+      el.dataset.driaclipPushed = '1';
+      return;
+    }
+
+    try {
+      if (typeof window !== 'undefined') {
+        el.dataset.driaclipPushed = '1';
+        ((window as any).adsbygoogle = (window as any).adsbygoogle || []).push({});
+      }
+    } catch {
+      // AdSense already initialized or unavailable
+    }
+  }, [isActivated, resolved.slotId, resolved.variant, adClient]);
 
   return (
     <div
@@ -195,20 +173,23 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
 };
 
 interface SideBannerRailProps {
-  minViewportWidth: number;
-  widthClass: string;
+  minViewportWidth?: number;
+  widthClass?: string;
   slotId?: string;
+  className?: string;
 }
 
 /**
  * SideBannerRail:
- * Mounts the desktop Side Banner (<ins>) ONLY when viewport width satisfies minViewportWidth,
+ * Mounts the desktop Right Sidebar (<ins>) ONLY when viewport width satisfies minViewportWidth,
  * ensuring hidden sidebars never leave un-pushed <ins> tags in the DOM.
+ * Uses 300px column width so both Side Banner (1222928318, auto) and 300x250 (1116459861) fill reliably.
  */
 export const SideBannerRail: React.FC<SideBannerRailProps> = ({
-  minViewportWidth,
-  widthClass,
+  minViewportWidth = 1200,
+  widthClass = 'w-[300px]',
   slotId = ADSENSE_SLOTS.sideBanner,
+  className = '',
 }) => {
   const [matches, setMatches] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= minViewportWidth : false
@@ -226,9 +207,19 @@ export const SideBannerRail: React.FC<SideBannerRailProps> = ({
   if (!matches) return null;
 
   return (
-    <aside className={`${widthClass} shrink-0 py-6`}>
-      <div className="sticky top-24 p-0 overflow-visible">
-        <AdSenseSlot slotId={slotId} eager />
+    <aside
+      aria-label="Sidebar Iklan"
+      data-testid="right-ad-sidebar"
+      className={`${widthClass} shrink-0 py-5 sm:py-6 ${className}`}
+    >
+      <div className="sticky top-24 w-full p-0 overflow-visible flex flex-col gap-5">
+        <div className="w-full p-0 overflow-visible">
+          <AdSenseSlot slotId={slotId} eager />
+        </div>
+
+        <div className="w-full p-0 overflow-visible">
+          <AdSenseSlot slotId={ADSENSE_SLOTS.rectangle300x250} eager />
+        </div>
       </div>
     </aside>
   );
@@ -252,13 +243,7 @@ export const AdSlotGrid: React.FC<AdSlotGridProps> = ({
       ? slots
       : slotId
       ? Array.from({ length: columns }, () => slotId)
-      : columns === 3
-      ? [
-          ADSENSE_SLOTS.rectangle300x250,
-          ADSENSE_SLOTS.sideBanner,
-          ADSENSE_SLOTS.rectangle300x250,
-        ]
-      : [ADSENSE_SLOTS.rectangle300x250, ADSENSE_SLOTS.sideBanner];
+      : getDefaultResponsiveGridSlots(columns);
 
   const gridColsClass =
     columns === 3

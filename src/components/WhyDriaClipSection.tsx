@@ -11,7 +11,7 @@ import {
   Scissors
 } from 'lucide-react';
 import { Language } from '../i18n/translations';
-import { AdSenseSlot, AdSlotGrid } from './AdSenseSlot';
+import { AdSenseSlot } from './AdSenseSlot';
 
 interface WhyDriaClipSectionProps {
   lang: Language;
@@ -114,8 +114,8 @@ export const WhyDriaClipSection: React.FC<WhyDriaClipSectionProps> = ({ lang }) 
         {reasons.slice(0, 3).map((r, i) => renderCard(r, i))}
       </div>
 
-      {/* In-Section Dual Ad Slots */}
-      <AdSlotGrid columns={2} />
+      {/* In-Section Responsive Ad Slot */}
+      <AdSenseSlot slotId="1222928318" />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {reasons.slice(3).map((r, i) => renderCard(r, i + 3))}

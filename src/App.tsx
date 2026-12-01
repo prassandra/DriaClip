@@ -19,7 +19,7 @@ import { SeoSections } from './components/SeoSections';
 import { WhyDriaClipSection } from './components/WhyDriaClipSection';
 import { ScrollToTopButton } from './components/ScrollToTopButton';
 import { Footer } from './components/Footer';
-import { AdSenseSlot, AdSlotGrid, SideBannerRail } from './components/AdSenseSlot';
+import { AdSenseSlot, SideBannerRail } from './components/AdSenseSlot';
 
 import { 
   VideoSourceMetadata, 
@@ -585,12 +585,12 @@ export default function App() {
         onOpenLegalPage={(page) => setLegalPageView(page)}
       />
 
-      {/* Main Workspace Viewport + Desktop Side Banners (1222928318) */}
-      <div className="flex-1 mx-auto w-full max-w-[1660px] flex justify-center gap-4 px-2 sm:px-4 lg:px-6">
-        {/* Left Sticky Side Banner (Ultra-wide desktop >= 1600px) */}
-        <SideBannerRail minViewportWidth={1600} widthClass="w-[160px]" slotId="1222928318" />
+      {/* Main Workspace Viewport + Desktop Right Ad Sidebar (300px: 1222928318 + 1116459861) */}
+      <div className="flex-1 mx-auto w-full max-w-[1620px] flex justify-center gap-5 px-3 sm:px-5 lg:px-6">
+        {/* Right Ad Sidebar (Desktop >= 1200px, visually right via order-2, prioritized in DOM) */}
+        <SideBannerRail minViewportWidth={1200} widthClass="w-[300px]" slotId="1222928318" className="order-2" />
 
-        <main className="flex-1 min-w-0 w-full max-w-7xl py-5 sm:py-6 space-y-5 sm:space-y-6">
+        <main className="order-1 flex-1 min-w-0 w-full max-w-7xl py-5 sm:py-6 space-y-5 sm:space-y-6">
           {/* Google AdSense Header & Billboard Homepage */}
           <AdSenseSlot slotId="5462390377" eager />
 
@@ -644,9 +644,6 @@ export default function App() {
                 }}
               />
 
-              {/* Google AdSense 300x250 + Side Banner Below Hero */}
-              <AdSlotGrid columns={2} />
-
             {/* Step 1: Input Ingestion (File Upload from Storage) */}
             <InputSourceSection
               currentSource={currentSource}
@@ -684,9 +681,6 @@ export default function App() {
               lang={lang}
             />
 
-            {/* Google AdSense Dual Slots: Below Input Ingestion */}
-            <AdSlotGrid columns={2} />
-
             {/* Step 2: Interactive Video Player & Timeline Scrubber */}
             <VideoTimelineScrubber
               source={currentSource}
@@ -713,9 +707,6 @@ export default function App() {
               }}
             />
 
-            {/* Google AdSense Side Banner: Between Timeline Scrubber and Controls */}
-            <AdSenseSlot slotId="1222928318" />
-
             {/* Step 3: Engine Configuration & Clip Trigger Button */}
             <ClippingControls
               config={config}
@@ -727,9 +718,6 @@ export default function App() {
               videoDuration={currentSource?.duration}
               source={currentSource}
             />
-
-            {/* Google AdSense Billboard: Pre-Results Banner (Above Clip Dashboard) */}
-            <AdSenseSlot slotId="5462390377" />
 
             {/* Step 4: Clip Management Dashboard */}
             <ClipDashboard
@@ -747,14 +735,8 @@ export default function App() {
               expectedClipCount={job.totalClipsToGenerate || (config.durationMode === 'preset' ? Math.max(3, Math.min(6, Math.floor((currentSource?.duration || 180) / config.presetDuration))) : 3)}
             />
 
-            {/* Google AdSense Dual Slots: Below Clip Dashboard */}
-            <AdSlotGrid columns={2} />
-
             {/* Why Choose DriaClip Key Advantages */}
             <WhyDriaClipSection lang={lang} />
-
-            {/* Google AdSense Dual Slots: Above SEO & Guide */}
-            <AdSlotGrid columns={2} />
 
             {/* Step 5: High-Value SEO Informational & FAQ Sections */}
             <SeoSections lang={lang} />
@@ -764,7 +746,7 @@ export default function App() {
         {/* Tab 2: Standalone Clips Queue */}
         {activeNavTab === 'clips' && (
           <div className="space-y-5 sm:space-y-6">
-            <AdSlotGrid columns={2} />
+            <AdSenseSlot slotId="5462390377" eager />
             <ClipDashboard
               clips={generatedClips}
               source={currentSource}
@@ -785,7 +767,7 @@ export default function App() {
         {/* Tab 3: Step-by-Step Guide View */}
         {activeNavTab === 'guide' && (
           <div className="space-y-5 sm:space-y-6">
-            <AdSlotGrid columns={2} />
+            <AdSenseSlot slotId="5462390377" eager />
             <SeoSections lang={lang} />
           </div>
         )}
@@ -793,17 +775,11 @@ export default function App() {
         {/* Tab 4: FAQ View */}
         {activeNavTab === 'faq' && (
           <div className="space-y-5 sm:space-y-6">
-            <AdSlotGrid columns={2} />
+            <AdSenseSlot slotId="5462390377" eager />
             <SeoSections lang={lang} />
           </div>
         )}
-
-          {/* Google AdSense Bottom Triple Ad Row */}
-          <AdSlotGrid columns={3} />
         </main>
-
-        {/* Right Sticky Side Banner (Desktop >= 1280px) */}
-        <SideBannerRail minViewportWidth={1280} widthClass="w-[180px]" slotId="1222928318" />
       </div>
 
       {/* Modals */}

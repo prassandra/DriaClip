@@ -40,7 +40,7 @@ import { GeneratedClip, VideoSourceMetadata } from '../types/driaclip';
 import { Language, TRANSLATIONS } from '../i18n/translations';
 import { SAMPLE_VIDEOS } from '../data/sampleVideos';
 import { WatermarkBadge } from './WatermarkBadge';
-import { AdSenseSlot, AdSlotGrid } from './AdSenseSlot';
+import { AdSenseSlot } from './AdSenseSlot';
 import { ClipCardSkeleton } from './ShimmerSkeleton';
 import { DownloadConfirmModal } from './DownloadConfirmModal';
 
@@ -1366,8 +1366,8 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
             ))}
           </div>
 
-          <div className="w-full p-0 overflow-visible">
-            <AdSenseSlot slotId="1116459861" />
+          <div className="w-full p-0 m-0 overflow-visible">
+            <AdSenseSlot slotId="5462390377" />
           </div>
         </div>
       )}
@@ -1400,7 +1400,7 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
             </div>
           </div>
 
-          <AdSlotGrid columns={2} />
+          <AdSenseSlot slotId="5462390377" />
         </div>
       )}
 
@@ -1431,10 +1431,10 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
                   onSetActivePlayingId={setActivePlayingClipId}
                 />
 
-                {/* Google AdSense High CTR In-Feed Break every 2 clips */}
+                {/* Google AdSense Full-Width Responsive In-Feed Break every 2 clips */}
                 {(idx + 1) % 2 === 0 && idx < clips.length - 1 && (
-                  <div className="col-span-full w-full my-2 p-0 overflow-visible">
-                    <AdSlotGrid columns={2} />
+                  <div className="col-span-full w-full p-0 m-0 overflow-visible">
+                    <AdSenseSlot slotId="1222928318" />
                   </div>
                 )}
               </React.Fragment>
@@ -1448,8 +1448,8 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
             )}
           </div>
 
-          {/* Google AdSense Slots — Dual Row Below Clips */}
-          <AdSlotGrid columns={2} className="my-2" />
+          {/* Google AdSense Full-Width Responsive Slot Below Clips */}
+          <AdSenseSlot slotId="5462390377" />
         </div>
       )}
 

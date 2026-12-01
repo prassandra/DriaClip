@@ -8,7 +8,7 @@ import {
   HelpCircle
 } from 'lucide-react';
 import { Language, TRANSLATIONS } from '../i18n/translations';
-import { AdSenseSlot, AdSlotGrid } from './AdSenseSlot';
+import { AdSenseSlot } from './AdSenseSlot';
 
 interface SeoSectionsProps {
   lang: Language;
@@ -90,12 +90,9 @@ export const SeoSections: React.FC<SeoSectionsProps> = ({ lang }) => {
           </div>
         </div>
 
-        {/* Guide Segment Ad Slot */}
-        <AdSenseSlot slotId="1116459861" />
+        {/* Guide Segment Responsive Ad Slot */}
+        <AdSenseSlot slotId="5462390377" />
       </section>
-
-      {/* Google AdSense Dual Slots: Break Between Guide and FAQ */}
-      <AdSlotGrid columns={2} />
 
       {/* 2. Real SEO FAQ Accordion Section */}
       <section id="faq" className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0f172a]/95 p-6 sm:p-8 space-y-6 shadow-lg backdrop-blur-md transition-colors">
@@ -142,8 +139,8 @@ export const SeoSections: React.FC<SeoSectionsProps> = ({ lang }) => {
                 </div>
 
                 {(idx === 1 || idx === 3) && (
-                  <div className="p-0 overflow-visible">
-                    <AdSenseSlot slotId={idx === 1 ? '1116459861' : '1222928318'} />
+                  <div className="p-0 m-0 overflow-visible">
+                    <AdSenseSlot slotId={idx === 1 ? '5462390377' : '1222928318'} />
                   </div>
                 )}
               </React.Fragment>
