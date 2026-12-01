@@ -338,9 +338,9 @@ export const InputSourceSection: React.FC<InputSourceSectionProps> = ({
             </div>
           )}
 
-          {/* In-Segment AdSense Slot */}
-          <div className="pt-2 overflow-visible">
-            <AdSenseSlot slotId="5462390377" format="auto" compact />
+          {/* In-Segment AdSense 300x250 Slot */}
+          <div className="pt-2 p-0 overflow-visible">
+            <AdSenseSlot slotId="1116459861" />
           </div>
         </div>
       </div>

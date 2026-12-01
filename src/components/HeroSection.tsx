@@ -148,7 +148,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         </div>
 
         {/* Hero Ad Segment */}
-        <AdSenseSlot slotId="5462390377" format="auto" compact />
+        <AdSenseSlot slotId="5462390377" eager />
 
         {/* Action CTA Buttons */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">

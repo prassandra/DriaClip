@@ -19,7 +19,7 @@ import { SeoSections } from './components/SeoSections';
 import { WhyDriaClipSection } from './components/WhyDriaClipSection';
 import { ScrollToTopButton } from './components/ScrollToTopButton';
 import { Footer } from './components/Footer';
-import { AdSenseSlot, AdSlotGrid } from './components/AdSenseSlot';
+import { AdSenseSlot, AdSlotGrid, SideBannerRail } from './components/AdSenseSlot';
 
 import { 
   VideoSourceMetadata, 
@@ -585,63 +585,67 @@ export default function App() {
         onOpenLegalPage={(page) => setLegalPageView(page)}
       />
 
-      {/* Main Workspace Viewport */}
-      <main className="flex-1 mx-auto w-full max-w-7xl px-3 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6">
-        {/* Google AdSense Top Leaderboard + Dual Banner */}
-        <AdSenseSlot slotId="5462390377" format="auto" />
+      {/* Main Workspace Viewport + Desktop Side Banners (1222928318) */}
+      <div className="flex-1 mx-auto w-full max-w-[1660px] flex justify-center gap-4 px-2 sm:px-4 lg:px-6">
+        {/* Left Sticky Side Banner (Ultra-wide desktop >= 1600px) */}
+        <SideBannerRail minViewportWidth={1600} widthClass="w-[160px]" slotId="1222928318" />
 
-        {/* Active Job Progress Banner */}
-        {job.status !== 'idle' && (
-          <div className={`rounded-2xl border p-4 sm:p-5 shadow-lg transition-all ${
-            job.status === 'error'
-              ? 'border-red-300 dark:border-red-800/80 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-200'
-              : job.status === 'completed'
-              ? 'border-emerald-300 dark:border-emerald-800/80 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
-              : 'border-violet-300 dark:border-violet-800/80 bg-violet-50 dark:bg-violet-950/40 text-violet-900 dark:text-violet-200'
-          }`}>
-            <div className="flex items-center justify-between text-xs font-bold mb-2">
-              <span className="flex items-center gap-2">
-                {job.status === 'completed' ? (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                ) : job.status === 'error' ? (
-                  <AlertCircle className="h-4 w-4 text-red-500" />
-                ) : (
-                  <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-violet-600 dark:border-violet-400 border-t-transparent" />
-                )}
-                <span>{job.stageMessage || 'Processing Video with DriaClip Engine...'}</span>
-              </span>
-              <span className="font-mono">{job.progress}%</span>
+        <main className="flex-1 min-w-0 w-full max-w-7xl py-5 sm:py-6 space-y-5 sm:space-y-6">
+          {/* Google AdSense Header & Billboard Homepage */}
+          <AdSenseSlot slotId="5462390377" eager />
+
+          {/* Active Job Progress Banner */}
+          {job.status !== 'idle' && (
+            <div className={`rounded-2xl border p-4 sm:p-5 shadow-lg transition-all ${
+              job.status === 'error'
+                ? 'border-red-300 dark:border-red-800/80 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-200'
+                : job.status === 'completed'
+                ? 'border-emerald-300 dark:border-emerald-800/80 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                : 'border-violet-300 dark:border-violet-800/80 bg-violet-50 dark:bg-violet-950/40 text-violet-900 dark:text-violet-200'
+            }`}>
+              <div className="flex items-center justify-between text-xs font-bold mb-2">
+                <span className="flex items-center gap-2">
+                  {job.status === 'completed' ? (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  ) : job.status === 'error' ? (
+                    <AlertCircle className="h-4 w-4 text-red-500" />
+                  ) : (
+                    <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-violet-600 dark:border-violet-400 border-t-transparent" />
+                  )}
+                  <span>{job.stageMessage || 'Processing Video with DriaClip Engine...'}</span>
+                </span>
+                <span className="font-mono">{job.progress}%</span>
+              </div>
+
+              <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-900 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    job.status === 'error'
+                      ? 'bg-red-500'
+                      : job.status === 'completed'
+                      ? 'bg-emerald-500'
+                      : 'bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-500'
+                  }`}
+                  style={{ width: `${job.progress}%` }}
+                />
+              </div>
             </div>
+          )}
 
-            <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-900 overflow-hidden">
-              <div
-                className={`h-full transition-all duration-300 ${
-                  job.status === 'error'
-                    ? 'bg-red-500'
-                    : job.status === 'completed'
-                    ? 'bg-emerald-500'
-                    : 'bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-500'
-                }`}
-                style={{ width: `${job.progress}%` }}
+          {/* Tab 1: Studio Workspace */}
+          {activeNavTab === 'studio' && (
+            <div id="workspace" className="space-y-5 sm:space-y-6">
+              {/* Eye-catching Hero with Big Keyword-Rich Title */}
+              <HeroSection
+                lang={lang}
+                onStartClipping={() => {
+                  const el = document.getElementById('input-section');
+                  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
               />
-            </div>
-          </div>
-        )}
 
-        {/* Tab 1: Studio Workspace */}
-        {activeNavTab === 'studio' && (
-          <div id="workspace" className="space-y-5 sm:space-y-6">
-            {/* Eye-catching Hero with Big Keyword-Rich Title */}
-            <HeroSection
-              lang={lang}
-              onStartClipping={() => {
-                const el = document.getElementById('input-section');
-                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }}
-            />
-
-            {/* Dual Ad Slots Below Hero */}
-            <AdSlotGrid columns={2} />
+              {/* Google AdSense 300x250 + Side Banner Below Hero */}
+              <AdSlotGrid columns={2} />
 
             {/* Step 1: Input Ingestion (File Upload from Storage) */}
             <InputSourceSection
@@ -709,8 +713,8 @@ export default function App() {
               }}
             />
 
-            {/* Google AdSense Banner: Between Timeline Scrubber and Controls */}
-            <AdSenseSlot slotId="5462390377" format="auto" />
+            {/* Google AdSense Side Banner: Between Timeline Scrubber and Controls */}
+            <AdSenseSlot slotId="1222928318" />
 
             {/* Step 3: Engine Configuration & Clip Trigger Button */}
             <ClippingControls
@@ -724,8 +728,8 @@ export default function App() {
               source={currentSource}
             />
 
-            {/* Google AdSense Dual Slots: Pre-Results Banner (Above Clip Dashboard) */}
-            <AdSlotGrid columns={2} />
+            {/* Google AdSense Billboard: Pre-Results Banner (Above Clip Dashboard) */}
+            <AdSenseSlot slotId="5462390377" />
 
             {/* Step 4: Clip Management Dashboard */}
             <ClipDashboard
@@ -794,9 +798,13 @@ export default function App() {
           </div>
         )}
 
-        {/* Google AdSense Bottom Triple Ad Row */}
-        <AdSlotGrid columns={3} />
-      </main>
+          {/* Google AdSense Bottom Triple Ad Row */}
+          <AdSlotGrid columns={3} />
+        </main>
+
+        {/* Right Sticky Side Banner (Desktop >= 1280px) */}
+        <SideBannerRail minViewportWidth={1280} widthClass="w-[180px]" slotId="1222928318" />
+      </div>
 
       {/* Modals */}
       {previewClip && (

@@ -91,9 +91,9 @@ export const DownloadConfirmModal: React.FC<DownloadConfirmModalProps> = ({
 
         {/* Body: Ad directly ABOVE "Mulai Unduh Sekarang" button, zero padding inside ad wrapper */}
         <div className="p-4 sm:p-5 space-y-4">
-          {/* AdSense Slot at the top above the download button (zero padding, auto-sizing) */}
+          {/* AdSense 300x250 Slot at the top above the download button (zero padding, centered) */}
           <div className="w-full p-0 overflow-visible" data-testid="download-modal-ad-top">
-            <AdSenseSlot slotId="5462390377" format="auto" compact />
+            <AdSenseSlot slotId="1116459861" eager />
           </div>
 
           {/* Summary metadata strip */}

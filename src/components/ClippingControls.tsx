@@ -287,7 +287,7 @@ export const ClippingControls: React.FC<ClippingControlsProps> = ({
       </div>
 
       <div className="w-full p-0 overflow-visible">
-        <AdSenseSlot slotId="5462390377" format="auto" compact />
+        <AdSenseSlot slotId="1116459861" />
       </div>
 
       {/* Module 2: Pilihan Rasio Aspek (9:16, 16:9, 1:1) */}
@@ -636,7 +636,7 @@ export const ClippingControls: React.FC<ClippingControlsProps> = ({
       </div>
 
       <div className="w-full p-0 overflow-visible">
-        <AdSenseSlot slotId="5462390377" format="auto" compact />
+        <AdSenseSlot slotId="1222928318" />
       </div>
 
       {/* Module 4: Watermark Kustom & Perlindungan Konten — Manual Input, Image Overlay & Strategic Anti-Crop */}
@@ -1034,7 +1034,7 @@ export const ClippingControls: React.FC<ClippingControlsProps> = ({
       </div>
 
       <div className="w-full p-0 overflow-visible">
-        <AdSenseSlot slotId="5462390377" format="auto" compact />
+        <AdSenseSlot slotId="1116459861" />
       </div>
 
       {/* Action Trigger Bar */}

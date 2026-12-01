@@ -115,13 +115,13 @@ export const WhyDriaClipSection: React.FC<WhyDriaClipSectionProps> = ({ lang }) 
       </div>
 
       {/* In-Section Dual Ad Slots */}
-      <AdSlotGrid columns={2} className="py-1" />
+      <AdSlotGrid columns={2} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {reasons.slice(3).map((r, i) => renderCard(r, i + 3))}
       </div>
 
-      <AdSenseSlot slotId="5462390377" format="auto" compact />
+      <AdSenseSlot slotId="5462390377" />
     </section>
   );
 };

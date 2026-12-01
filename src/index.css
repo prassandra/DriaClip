@@ -78,14 +78,9 @@ html:not(.dark) {
 
 /* Google AdSense container and cross-device responsive rules (auto-size, zero padding, zero clipping) */
 ins.adsbygoogle {
-  display: block !important;
   background-color: transparent !important;
-  width: 100% !important;
   max-width: 100% !important;
-  margin-left: auto !important;
-  margin-right: auto !important;
   padding: 0 !important;
-  text-align: center !important;
   overflow: visible !important;
 }
 
@@ -97,16 +92,8 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
   padding: 0 !important;
 }
 
-ins.adsbygoogle[data-ad-status="filled"] {
-  min-height: unset !important;
-  height: auto !important;
-}
-
 ins.adsbygoogle iframe {
   max-width: 100% !important;
-  background-color: transparent !important;
-  margin-left: auto !important;
-  margin-right: auto !important;
   padding: 0 !important;
 }
 

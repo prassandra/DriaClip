@@ -328,9 +328,9 @@ export const LegalAndInfoPages: React.FC<LegalAndInfoPagesProps> = ({
             </div>
           )}
 
-          {/* In-Modal AdSense Segment */}
-          <div className="pt-2 overflow-visible">
-            <AdSenseSlot slotId="5462390377" format="auto" compact />
+          {/* In-Modal AdSense 300x250 Segment */}
+          <div className="pt-2 p-0 overflow-visible">
+            <AdSenseSlot slotId="1116459861" eager />
           </div>
         </div>
       </div>

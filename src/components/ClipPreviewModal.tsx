@@ -1137,7 +1137,7 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
           {/* Download Action Footer with AdSense above Download button */}
           <div className="pt-3 border-t border-neutral-800 space-y-2.5">
             <div className="w-full p-0 overflow-visible">
-              <AdSenseSlot slotId="5462390377" format="auto" compact />
+              <AdSenseSlot slotId="1116459861" eager />
             </div>
 
             <button

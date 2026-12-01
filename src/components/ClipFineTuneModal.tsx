@@ -552,9 +552,9 @@ export const ClipFineTuneModal: React.FC<ClipFineTuneModalProps> = ({
             )}
           </div>
 
-          {/* Zero-padding AdSense slot inside Fine-Tune Modal */}
+          {/* Zero-padding AdSense 300x250 slot inside Fine-Tune Modal */}
           <div className="w-full p-0 overflow-visible">
-            <AdSenseSlot slotId="5462390377" format="auto" compact />
+            <AdSenseSlot slotId="1116459861" eager />
           </div>
 
           {/* Error Message */}

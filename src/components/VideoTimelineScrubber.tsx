@@ -302,7 +302,7 @@ export const VideoTimelineScrubber: React.FC<VideoTimelineScrubberProps> = ({
           </div>
         </div>
 
-        <AdSenseSlot slotId="5462390377" format="auto" compact />
+        <AdSenseSlot slotId="1116459861" />
       </div>
     );
   }
@@ -633,7 +633,7 @@ export const VideoTimelineScrubber: React.FC<VideoTimelineScrubberProps> = ({
       )}
 
       {/* Timeline Segment Ad Slot */}
-      <AdSenseSlot slotId="5462390377" format="auto" compact />
+      <AdSenseSlot slotId="1222928318" />
     </div>
   );
 };

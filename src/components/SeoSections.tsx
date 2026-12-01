@@ -91,7 +91,7 @@ export const SeoSections: React.FC<SeoSectionsProps> = ({ lang }) => {
         </div>
 
         {/* Guide Segment Ad Slot */}
-        <AdSenseSlot slotId="5462390377" format="auto" compact />
+        <AdSenseSlot slotId="1116459861" />
       </section>
 
       {/* Google AdSense Dual Slots: Break Between Guide and FAQ */}
@@ -142,8 +142,8 @@ export const SeoSections: React.FC<SeoSectionsProps> = ({ lang }) => {
                 </div>
 
                 {(idx === 1 || idx === 3) && (
-                  <div className="py-1">
-                    <AdSenseSlot slotId="5462390377" format="auto" compact />
+                  <div className="p-0 overflow-visible">
+                    <AdSenseSlot slotId={idx === 1 ? '1116459861' : '1222928318'} />
                   </div>
                 )}
               </React.Fragment>
@@ -152,7 +152,7 @@ export const SeoSections: React.FC<SeoSectionsProps> = ({ lang }) => {
         </div>
 
         {/* Bottom FAQ Ad Slot */}
-        <AdSenseSlot slotId="5462390377" format="auto" compact />
+        <AdSenseSlot slotId="5462390377" />
       </section>
     </div>
   );

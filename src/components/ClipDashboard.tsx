@@ -1189,7 +1189,7 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
 
       {/* Zero-padding Google AdSense in Dashboard Header Segment */}
       <div className="w-full p-0 overflow-visible">
-        <AdSenseSlot slotId="5462390377" format="auto" compact />
+        <AdSenseSlot slotId="1222928318" />
       </div>
 
       {downloadError && (
@@ -1367,7 +1367,7 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
           </div>
 
           <div className="w-full p-0 overflow-visible">
-            <AdSenseSlot slotId="5462390377" format="auto" compact />
+            <AdSenseSlot slotId="1116459861" />
           </div>
         </div>
       )}
