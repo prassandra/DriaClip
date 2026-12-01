@@ -12,6 +12,7 @@ import {
 import { VideoSourceMetadata } from '../types/driaclip';
 import { formatTimeCode } from '../services/videoClipper';
 import { Language, TRANSLATIONS } from '../i18n/translations';
+import { AdSenseSlot } from './AdSenseSlot';
 
 interface InputSourceSectionProps {
   currentSource: VideoSourceMetadata | null;
@@ -177,7 +178,7 @@ export const InputSourceSection: React.FC<InputSourceSectionProps> = ({
 
   return (
     <div id="input-source" className="w-full scroll-mt-20">
-      <div id="input-section" className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0f172a]/95 p-5 sm:p-7 shadow-lg backdrop-blur-md transition-colors max-w-full overflow-hidden">
+      <div id="input-section" className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0f172a]/95 p-5 sm:p-7 shadow-lg backdrop-blur-md transition-colors max-w-full overflow-visible">
         
         {/* Section Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200/80 dark:border-slate-800/80 pb-4">
@@ -336,6 +337,11 @@ export const InputSourceSection: React.FC<InputSourceSectionProps> = ({
               </div>
             </div>
           )}
+
+          {/* In-Segment AdSense Slot */}
+          <div className="pt-2 overflow-visible">
+            <AdSenseSlot slotId="5462390377" format="auto" compact />
+          </div>
         </div>
       </div>
     </div>

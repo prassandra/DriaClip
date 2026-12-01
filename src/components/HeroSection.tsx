@@ -12,6 +12,7 @@ import {
   ExternalLink
 } from 'lucide-react';
 import { Language } from '../i18n/translations';
+import { AdSenseSlot } from './AdSenseSlot';
 
 interface HeroSectionProps {
   lang: Language;
@@ -25,7 +26,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   const isId = lang === 'id';
 
   return (
-    <div className="relative overflow-hidden rounded-3xl border border-slate-200/80 dark:border-slate-800/90 bg-white dark:bg-gradient-to-b dark:from-slate-900/90 dark:via-[#0f172a]/95 dark:to-[#0b0f19] p-6 sm:p-10 lg:p-12 shadow-xl shadow-slate-200/50 dark:shadow-violet-500/5 backdrop-blur-xl transition-all">
+    <div className="relative overflow-x-clip rounded-3xl border border-slate-200/80 dark:border-slate-800/90 bg-white dark:bg-gradient-to-b dark:from-slate-900/90 dark:via-[#0f172a]/95 dark:to-[#0b0f19] p-6 sm:p-10 lg:p-12 shadow-xl shadow-slate-200/50 dark:shadow-violet-500/5 backdrop-blur-xl transition-all">
       {/* Background Glow Accents */}
       <div className="absolute top-0 right-1/4 -z-10 h-72 w-72 rounded-full bg-violet-500/10 dark:bg-violet-600/20 blur-3xl pointer-events-none" />
       <div className="absolute -bottom-10 left-1/3 -z-10 h-64 w-64 rounded-full bg-cyan-500/10 dark:bg-cyan-500/15 blur-3xl pointer-events-none" />
@@ -145,6 +146,9 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Hero Ad Segment */}
+        <AdSenseSlot slotId="5462390377" format="auto" compact />
 
         {/* Action CTA Buttons */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">

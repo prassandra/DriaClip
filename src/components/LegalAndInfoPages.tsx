@@ -15,6 +15,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { Language } from '../i18n/translations';
+import { AdSenseSlot } from './AdSenseSlot';
 
 export type PageView = 'about' | 'contact' | 'privacy' | 'disclaimer' | 'none';
 
@@ -326,6 +327,11 @@ export const LegalAndInfoPages: React.FC<LegalAndInfoPagesProps> = ({
               </section>
             </div>
           )}
+
+          {/* In-Modal AdSense Segment */}
+          <div className="pt-2 overflow-visible">
+            <AdSenseSlot slotId="5462390377" format="auto" compact />
+          </div>
         </div>
       </div>
     </div>

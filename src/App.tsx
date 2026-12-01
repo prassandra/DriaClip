@@ -81,7 +81,10 @@ export default function App() {
     detectSceneChanges: true,
     minSpeechEnergy: 75,
     watermark: true, // Watermark DriaClip in anti-crop safe zone
+    watermarkMode: 'text',
     watermarkText: 'DriaClip',
+    watermarkImageScale: 18,
+    watermarkImageOpacity: 90,
     watermarkPosition: 'safe-top-left',
     watermarkStyle: 'neon-glow',
   });
@@ -250,7 +253,11 @@ export default function App() {
           autoTrackEnabled: false,
           exportQuality: config.exportQuality,
           watermark: config.watermark !== false,
+          watermarkMode: config.watermarkMode || 'text',
           watermarkText: config.watermarkText || 'DriaClip',
+          watermarkImageDataUrl: config.watermarkImageDataUrl,
+          watermarkImageScale: config.watermarkImageScale ?? 18,
+          watermarkImageOpacity: config.watermarkImageOpacity ?? 90,
           watermarkPosition: config.watermarkPosition || 'safe-top-left',
           watermarkStyle: config.watermarkStyle || 'neon-glow',
           status: 'ready',
@@ -330,7 +337,11 @@ export default function App() {
           cropPositionX: config.cropPositionX ?? 50,
           exportQuality: config.exportQuality,
           watermark: config.watermark !== false,
+          watermarkMode: config.watermarkMode || 'text',
           watermarkText: config.watermarkText || 'DriaClip',
+          watermarkImageDataUrl: config.watermarkImageDataUrl,
+          watermarkImageScale: config.watermarkImageScale ?? 18,
+          watermarkImageOpacity: config.watermarkImageOpacity ?? 90,
           watermarkPosition: config.watermarkPosition || 'safe-top-left',
           watermarkStyle: config.watermarkStyle || 'neon-glow',
           status: 'ready',
@@ -375,7 +386,11 @@ export default function App() {
       prevClips.map((c) => ({
         ...c,
         watermark: newConfig.watermark !== false,
+        watermarkMode: newConfig.watermarkMode || 'text',
         watermarkText: newConfig.watermarkText || 'DriaClip',
+        watermarkImageDataUrl: newConfig.watermarkImageDataUrl,
+        watermarkImageScale: newConfig.watermarkImageScale ?? 18,
+        watermarkImageOpacity: newConfig.watermarkImageOpacity ?? 90,
         watermarkStyle: newConfig.watermarkStyle || 'neon-glow',
         watermarkPosition: newConfig.watermarkPosition || 'safe-top-left',
         exportQuality: newConfig.exportQuality || c.exportQuality,
@@ -387,7 +402,11 @@ export default function App() {
           ? {
               ...prev,
               watermark: newConfig.watermark !== false,
+              watermarkMode: newConfig.watermarkMode || 'text',
               watermarkText: newConfig.watermarkText || 'DriaClip',
+              watermarkImageDataUrl: newConfig.watermarkImageDataUrl,
+              watermarkImageScale: newConfig.watermarkImageScale ?? 18,
+              watermarkImageOpacity: newConfig.watermarkImageOpacity ?? 90,
               watermarkStyle: newConfig.watermarkStyle || 'neon-glow',
               watermarkPosition: newConfig.watermarkPosition || 'safe-top-left',
             }
@@ -451,7 +470,7 @@ export default function App() {
         return;
       } catch (err: any) {
         console.error('Server render error:', err);
-        return;
+        throw err;
       }
     }
     if (currentSource?.url) {
@@ -484,7 +503,11 @@ export default function App() {
           clip.watermark !== false,
           clip.watermarkPosition || 'safe-top-left',
           clip.watermarkText || 'DriaClip',
-          clip.watermarkStyle || 'neon-glow'
+          clip.watermarkStyle || 'neon-glow',
+          clip.watermarkMode || 'text',
+          clip.watermarkImageDataUrl,
+          clip.watermarkImageScale ?? 18,
+          clip.watermarkImageOpacity ?? 90
         );
         clip.videoBlobUrl = res.url;
         clip.videoExtension = res.extension;
@@ -513,7 +536,11 @@ export default function App() {
         cropPositionX: 50,
         tags: h.tags,
         watermark: config.watermark,
+        watermarkMode: config.watermarkMode || 'text',
         watermarkText: config.watermarkText || 'DriaClip',
+        watermarkImageDataUrl: config.watermarkImageDataUrl,
+        watermarkImageScale: config.watermarkImageScale ?? 18,
+        watermarkImageOpacity: config.watermarkImageOpacity ?? 90,
         watermarkStyle: config.watermarkStyle || 'neon-glow',
         watermarkPosition: config.watermarkPosition,
         exportQuality: config.exportQuality,

@@ -42,6 +42,7 @@ import { SAMPLE_VIDEOS } from '../data/sampleVideos';
 import { WatermarkBadge } from './WatermarkBadge';
 import { AdSenseSlot, AdSlotGrid } from './AdSenseSlot';
 import { ClipCardSkeleton } from './ShimmerSkeleton';
+import { DownloadConfirmModal } from './DownloadConfirmModal';
 
 interface ClipDashboardProps {
   clips: GeneratedClip[];
@@ -531,12 +532,6 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
                 onClick={() => { setIsPlaying(true); setYtElapsed(0); onSetActivePlayingId(clip.id); }}
                 className="relative w-full h-full cursor-pointer flex items-center justify-center"
               >
-                {/* Thumbnail Start Time Badge */}
-                <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-black/80 backdrop-blur-xs border border-violet-500/50 text-[11px] font-mono font-bold text-violet-300 shadow-md">
-                  <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse" />
-                  <span>{isId ? 'Mulai' : 'Start'}: {formatTimeCode(clip.startTime)}</span>
-                </div>
-
                 {clip.thumbnailBlobUrl ? (
                   <img
                     src={clip.thumbnailBlobUrl}
@@ -618,23 +613,19 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
         ) : (
           /* HTML5 Native Video Player */
           <div className="relative w-full h-full flex items-center justify-center">
-            {/* Start timestamp badge when paused */}
-            {!isPlaying && (
-              <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-black/80 backdrop-blur-xs border border-violet-500/50 text-[11px] font-mono font-bold text-violet-300 shadow-md pointer-events-none">
-                <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse" />
-                <span>{isId ? 'Mulai' : 'Start'}: {formatTimeCode(clip.startTime)}</span>
-              </div>
-            )}
-
             {/* Strategic Custom Watermark Indicator */}
             {clip.watermark !== false && (
-              <div className="absolute top-2.5 right-2.5 z-20 pointer-events-none">
-                <WatermarkBadge
-                  text={clip.watermarkText || 'DriaClip'}
-                  style={clip.watermarkStyle || 'neon-glow'}
-                  size="xs"
-                />
-              </div>
+              <WatermarkBadge
+                text={clip.watermarkText || 'DriaClip'}
+                mode={clip.watermarkMode || 'text'}
+                imageDataUrl={clip.watermarkImageDataUrl}
+                imageScale={clip.watermarkImageScale ?? 18}
+                imageOpacity={clip.watermarkImageOpacity ?? 90}
+                style={clip.watermarkStyle || 'neon-glow'}
+                position={clip.watermarkPosition || 'safe-top-left'}
+                size="xs"
+                isAbsolute={true}
+              />
             )}
 
             {isVertical && (clip.verticalStyle === 'blur-background' || clip.verticalStyle === 'center-crop' || !clip.verticalStyle) && (
@@ -762,10 +753,15 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
           </div>
         )}
 
-        {/* Top Floating Badges: Klip 1, Klip 2, etc. at top left as requested */}
-        <div className="absolute top-2.5 inset-x-2.5 flex items-center justify-between pointer-events-none z-20">
-          <span className="rounded-full bg-violet-600/90 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-mono font-bold text-white border border-violet-400/30 shadow-xs flex items-center gap-1">
+        {/* Top Floating Badges: Klip 1, Klip 2, etc. at top left without overlapping */}
+        <div className="absolute top-2.5 inset-x-2.5 flex items-center justify-between gap-1.5 pointer-events-none z-20">
+          <span className="rounded-full bg-violet-600/90 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-mono font-bold text-white border border-violet-400/30 shadow-xs flex items-center gap-1.5">
             <span>{isId ? 'Klip' : 'Clip'} {index + 1}</span>
+            {!isPlaying && (
+              <span className="border-l border-violet-300/40 pl-1.5 opacity-95">
+                {formatTimeCode(clip.startTime)}
+              </span>
+            )}
           </span>
 
           <div className="flex items-center gap-1">
@@ -782,16 +778,6 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
             </span>
           </div>
         </div>
-
-        {/* Slice status indicator */}
-        {clip.videoBlobUrl && (
-          <div className="absolute bottom-2.5 left-2.5 z-20 pointer-events-none">
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600/90 text-white text-[9px] font-bold px-2 py-0.5 backdrop-blur-xs shadow-xs">
-              <Check className="h-2.5 w-2.5" />
-              <span>{isId ? 'Terpotong Presisi' : 'Precision Cut'}</span>
-            </span>
-          </div>
-        )}
       </div>
 
       {/* Card Info & Actions */}
@@ -850,11 +836,16 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
 
         {/* Action Buttons */}
         <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <span className="text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500 uppercase px-1">
               {clip.exportQuality}
             </span>
-            {clip.aspectRatio === '9:16' && (clip.verticalStyle === 'center-crop' || !clip.verticalStyle) && (
+            {clip.videoBlobUrl ? (
+              <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 px-1.5 py-0.5 rounded">
+                <Check className="h-2.5 w-2.5 text-emerald-500" />
+                <span>{isId ? 'Terpotong Presisi' : 'Precision Cut'}</span>
+              </span>
+            ) : clip.aspectRatio === '9:16' && (clip.verticalStyle === 'center-crop' || !clip.verticalStyle) && (
               <span className="inline-flex items-center gap-1 text-[9px] font-mono font-bold text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-950/70 border border-violet-200 dark:border-violet-800/60 px-1.5 py-0.5 rounded">
                 <Sparkles className="h-2.5 w-2.5 text-violet-500" />
                 <span>{isId ? 'Otomatis 9:16' : 'Auto 9:16'}</span>
@@ -885,6 +876,7 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
             <button
               type="button"
               disabled={isRendering}
+              data-testid={`download-clip-${index + 1}`}
               onClick={() => onDownloadSingle(clip)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-violet-600 hover:bg-violet-500 shadow-xs transition-colors cursor-pointer leading-none disabled:opacity-50"
               title={isId ? `Unduh Klip ${index + 1} (${clip.duration} Detik)` : `Download Clip ${index + 1} (${clip.duration}s)`}
@@ -937,6 +929,11 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
     duration: number;
   } | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [pendingDownload, setPendingDownload] = useState<
+    | { mode: 'single'; clip: GeneratedClip }
+    | { mode: 'zip' }
+    | null
+  >(null);
 
   const handleCopyHook = (clip: GeneratedClip) => {
     navigator.clipboard.writeText(`${clip.hookText}\n\n${clip.tags.map((tg: string) => `#${tg.replace(/\s+/g, '')}`).join(' ')}`);
@@ -945,12 +942,12 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
   };
 
   // Download single clip directly into user storage!
-  const handleDownloadSingle = async (clip: GeneratedClip) => {
+  const executeDownloadSingle = async (clip: GeneratedClip): Promise<boolean> => {
     setDownloadError(null);
     // 1. If video blob already generated, download immediately!
     if (clip.videoBlobUrl) {
       downloadClipAsMp4(clip, undefined, clip.videoExtension);
-      return;
+      return true;
     }
 
     // 2. If YouTube source or online video: render genuine real MP4 video via server (yt-dlp + ffmpeg)!
@@ -967,7 +964,7 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
         clip.videoBlobUrl = result.url;
         clip.videoExtension = 'mp4';
         downloadClipAsMp4(clip, undefined, 'mp4');
-        return;
+        return true;
       } catch (err: any) {
         if (err?.code === 'YOUTUBE_BOT_PROTECTION' || err?.message?.includes('YOUTUBE_BOT_PROTECTION')) {
           setDownloadError(isId ? 'Pemrosesan cloud memerlukan verifikasi. Silakan unduh video di perangkat Anda lalu pilih berkas video.' : 'Verification required. Please choose a local video file.');
@@ -977,10 +974,10 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
             err?.message || (isId ? 'Gagal memproses klip video dari server. Periksa koneksi atau coba durasi klip yang lebih pendek.' : 'Failed to process clip from server.')
           );
         }
+        return false;
       } finally {
         setRenderingClip(null);
       }
-      return;
     }
 
     // 3. If offline file or direct stream, slice the exact clip into genuine MP4/WebM!
@@ -1006,7 +1003,7 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
             clip.videoBlobUrl = serverLocalResult.url;
             clip.videoExtension = 'mp4';
             downloadClipAsMp4(clip, undefined, 'mp4');
-            return;
+            return true;
           } catch (serverLocalErr) {
             console.warn('Server local render notice, falling back to browser slice:', serverLocalErr);
           }
@@ -1016,7 +1013,7 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
             clip.videoBlobUrl = serverResult.url;
             clip.videoExtension = 'mp4';
             downloadClipAsMp4(clip, undefined, 'mp4');
-            return;
+            return true;
           } catch (serverSampleErr) {
             console.warn('Server sample render notice, falling back to browser canvas slice:', serverSampleErr);
           }
@@ -1038,7 +1035,11 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
           clip.watermark !== false,
           clip.watermarkPosition || 'safe-top-left',
           clip.watermarkText || 'DriaClip',
-          clip.watermarkStyle || 'neon-glow'
+          clip.watermarkStyle || 'neon-glow',
+          clip.watermarkMode || 'text',
+          clip.watermarkImageDataUrl,
+          clip.watermarkImageScale ?? 18,
+          clip.watermarkImageOpacity ?? 90
         );
 
         clip.videoBlobUrl = result.url;
@@ -1047,19 +1048,22 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
 
         // Trigger download with correct format
         downloadClipAsMp4(clip, undefined, result.extension);
+        return true;
       } catch (err: any) {
         console.error('Failed to render clip slice:', err);
         setDownloadError(err?.message || (isId ? 'Gagal memotong video.' : 'Failed to slice video.'));
+        return false;
       } finally {
         setRenderingClip(null);
       }
-      return;
     }
+    return false;
   };
 
   // Batch download as ZIP with clean manifests
-  const handleBatchDownloadZip = async () => {
-    if (clips.length === 0) return;
+  const executeBatchDownloadZip = async (): Promise<boolean> => {
+    if (clips.length === 0) return false;
+    setDownloadError(null);
     setIsZipping(true);
     setZipProgress(10);
 
@@ -1133,8 +1137,11 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
         }
         URL.revokeObjectURL(downloadUrl);
       }, 60000);
-    } catch (err) {
+      return true;
+    } catch (err: any) {
       console.error('Batch zip creation failed:', err);
+      setDownloadError(err?.message || (isId ? 'Gagal membuat arsip ZIP.' : 'Failed to create ZIP archive.'));
+      return false;
     } finally {
       setIsZipping(false);
       setZipProgress(0);
@@ -1142,7 +1149,7 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
   };
 
   return (
-    <div id="clips-dashboard" className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0f172a]/95 p-4 sm:p-7 shadow-lg backdrop-blur-md space-y-6 transition-colors w-full">
+    <div id="clips-dashboard" className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0f172a]/95 p-4 sm:p-7 shadow-lg backdrop-blur-md space-y-6 transition-colors w-full overflow-visible">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 dark:border-slate-800/80 pb-4">
         <div>
@@ -1157,8 +1164,12 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
         {/* Batch Actions (Clean prominent Batch Download ZIP button) */}
         <div className="flex items-center gap-2">
           <button
-            onClick={handleBatchDownloadZip}
+            onClick={() => {
+              setDownloadError(null);
+              setPendingDownload({ mode: 'zip' });
+            }}
             disabled={isZipping || clips.length === 0}
+            data-testid="batch-download-zip-btn"
             className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-bold text-white shadow-md shadow-violet-500/20 transition-all disabled:opacity-50 cursor-pointer"
           >
             {isZipping ? (
@@ -1174,6 +1185,11 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
             )}
           </button>
         </div>
+      </div>
+
+      {/* Zero-padding Google AdSense in Dashboard Header Segment */}
+      <div className="w-full p-0 overflow-visible">
+        <AdSenseSlot slotId="5462390377" format="auto" compact />
       </div>
 
       {downloadError && (
@@ -1349,6 +1365,10 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
               <ClipCardSkeleton key={`skeleton-${i}`} aspectRatio="9:16" index={i} />
             ))}
           </div>
+
+          <div className="w-full p-0 overflow-visible">
+            <AdSenseSlot slotId="5462390377" format="auto" compact />
+          </div>
         </div>
       )}
 
@@ -1396,7 +1416,10 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
                   source={source}
                   onPreviewClip={onPreviewClip}
                   onFineTuneClip={onFineTuneClip}
-                  onDownloadSingle={handleDownloadSingle}
+                  onDownloadSingle={(c) => {
+                    setDownloadError(null);
+                    setPendingDownload({ mode: 'single', clip: c });
+                  }}
                   onCopyHook={handleCopyHook}
                   onUpdateClipCrop={onUpdateClipCrop}
                   isCopied={copiedId === clip.id}
@@ -1410,7 +1433,7 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
 
                 {/* Google AdSense High CTR In-Feed Break every 2 clips */}
                 {(idx + 1) % 2 === 0 && idx < clips.length - 1 && (
-                  <div className="col-span-full w-full my-2">
+                  <div className="col-span-full w-full my-2 p-0 overflow-visible">
                     <AdSlotGrid columns={2} />
                   </div>
                 )}
@@ -1429,6 +1452,34 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
           <AdSlotGrid columns={2} className="my-2" />
         </div>
       )}
+
+      {/* Download Confirmation Popup with AdSense above "Mulai Unduh Sekarang" */}
+      <DownloadConfirmModal
+        isOpen={!!pendingDownload}
+        mode={pendingDownload?.mode || 'single'}
+        clip={pendingDownload?.mode === 'single' ? pendingDownload.clip : null}
+        totalClipsCount={clips.length}
+        sourceTitle={source?.title}
+        isDownloading={pendingDownload?.mode === 'zip' ? isZipping : !!renderingClip}
+        progress={pendingDownload?.mode === 'zip' ? zipProgress : (renderingClip?.progress ?? 0)}
+        error={downloadError}
+        lang={lang}
+        onConfirmDownload={async () => {
+          if (!pendingDownload) return;
+          if (pendingDownload.mode === 'single') {
+            const ok = await executeDownloadSingle(pendingDownload.clip);
+            if (ok) setPendingDownload(null);
+          } else {
+            const ok = await executeBatchDownloadZip();
+            if (ok) setPendingDownload(null);
+          }
+        }}
+        onClose={() => {
+          if (!isZipping && !renderingClip) {
+            setPendingDownload(null);
+          }
+        }}
+      />
     </div>
   );
 };

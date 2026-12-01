@@ -19,7 +19,7 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.json());
+app.use(express.json({ limit: '15mb' }));
 
 const UPLOAD_TMP_DIR = path.join(os.tmpdir(), 'driaclip_uploads');
 if (!fs.existsSync(UPLOAD_TMP_DIR)) {

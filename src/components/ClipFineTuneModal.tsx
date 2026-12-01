@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { X, Check, Clock, Edit3, Sparkles, MoveHorizontal, ShieldCheck, Palette, Type, Smartphone, Monitor, Square, Sliders } from 'lucide-react';
-import { GeneratedClip, VideoSourceMetadata, WatermarkStyle, WatermarkPosition, AspectRatio, VerticalStyle } from '../types/driaclip';
-import { formatTimeCode } from '../services/videoClipper';
+import { X, Check, Clock, Edit3, Sparkles, MoveHorizontal, ShieldCheck, Palette, Type, Smartphone, Monitor, Square, Sliders, Image as ImageIcon, Upload, Trash2 } from 'lucide-react';
+import { GeneratedClip, VideoSourceMetadata, WatermarkStyle, WatermarkPosition, WatermarkMode, AspectRatio, VerticalStyle } from '../types/driaclip';
+import { formatTimeCode, normalizeWatermarkImageFile } from '../services/videoClipper';
 import { Language } from '../i18n/translations';
 import { WatermarkBadge } from './WatermarkBadge';
+import { AdSenseSlot } from './AdSenseSlot';
 
 interface ClipFineTuneModalProps {
   clip: GeneratedClip | null;
@@ -32,13 +33,35 @@ export const ClipFineTuneModal: React.FC<ClipFineTuneModalProps> = ({
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>(clip.aspectRatio || '9:16');
   const [verticalStyle, setVerticalStyle] = useState<VerticalStyle>(clip.verticalStyle || 'center-crop');
   const [watermark, setWatermark] = useState(clip.watermark !== false);
+  const [watermarkMode, setWatermarkMode] = useState<WatermarkMode>(
+    clip.watermarkMode || (clip.watermarkImageDataUrl ? 'image' : 'text')
+  );
   const [watermarkText, setWatermarkText] = useState(clip.watermarkText || 'DriaClip');
+  const [watermarkImageDataUrl, setWatermarkImageDataUrl] = useState<string | undefined>(
+    clip.watermarkImageDataUrl
+  );
+  const [watermarkImageScale, setWatermarkImageScale] = useState<number>(clip.watermarkImageScale ?? 18);
+  const [watermarkImageOpacity, setWatermarkImageOpacity] = useState<number>(clip.watermarkImageOpacity ?? 90);
   const [watermarkStyle, setWatermarkStyle] = useState<WatermarkStyle>(clip.watermarkStyle || 'neon-glow');
   const [watermarkPosition, setWatermarkPosition] = useState<WatermarkPosition>(
     clip.watermarkPosition || 'safe-top-left'
   );
   const [cropPositionX, setCropPositionX] = useState<number>(clip.cropPositionX ?? 50);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg(null);
+    try {
+      const dataUrl = await normalizeWatermarkImageFile(file);
+      setWatermark(true);
+      if (watermarkMode === 'text') setWatermarkMode('image');
+      setWatermarkImageDataUrl(dataUrl);
+    } catch (err: any) {
+      setErrorMsg(err?.message || (isId ? 'Gagal memuat gambar watermark.' : 'Failed to load watermark image.'));
+    }
+  };
 
   const duration = Math.max(1, endTime - startTime);
 
@@ -72,7 +95,11 @@ export const ClipFineTuneModal: React.FC<ClipFineTuneModalProps> = ({
       verticalStyle,
       cropPositionX,
       watermark,
+      watermarkMode,
       watermarkText: watermarkText.trim() || 'DriaClip',
+      watermarkImageDataUrl,
+      watermarkImageScale,
+      watermarkImageOpacity,
       watermarkStyle,
       watermarkPosition,
     });
@@ -355,24 +382,122 @@ export const ClipFineTuneModal: React.FC<ClipFineTuneModalProps> = ({
 
             {watermark && (
               <div className="space-y-3 pt-1 border-t border-neutral-800/80 animate-in fade-in duration-200">
-                {/* Manual Watermark Text Input */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <label className="text-[11px] font-semibold text-neutral-300 flex items-center gap-1">
-                      <Type className="h-3 w-3 text-violet-400" />
-                      <span>{isId ? 'Edit Teks Watermark Manual:' : 'Edit Watermark Text:'}</span>
-                    </label>
-                    <span className="text-[9px] font-mono text-neutral-500">{watermarkText.length}/35</span>
-                  </div>
-                  <input
-                    type="text"
-                    maxLength={35}
-                    value={watermarkText}
-                    onChange={(e) => setWatermarkText(e.target.value)}
-                    placeholder="DriaClip, @username, dll."
-                    className="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-1.5 text-xs text-neutral-100 font-mono focus:border-violet-500 focus:outline-none"
-                  />
+                {/* Watermark Mode Selector */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([
+                    { id: 'text', label: isId ? 'Teks' : 'Text' },
+                    { id: 'image', label: isId ? 'Gambar Overlay' : 'Image Overlay' },
+                    { id: 'both', label: isId ? 'Teks + Gambar' : 'Text + Image' },
+                  ] as { id: WatermarkMode; label: string }[]).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setWatermarkMode(m.id)}
+                      className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold transition-all cursor-pointer ${
+                        watermarkMode === m.id
+                          ? 'border-violet-500 bg-violet-600 text-white'
+                          : 'border-neutral-800 bg-neutral-950 text-neutral-300 hover:border-neutral-700'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
                 </div>
+
+                {/* Manual Watermark Text Input */}
+                {watermarkMode !== 'image' && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-semibold text-neutral-300 flex items-center gap-1">
+                        <Type className="h-3 w-3 text-violet-400" />
+                        <span>{isId ? 'Edit Teks Watermark Manual:' : 'Edit Watermark Text:'}</span>
+                      </label>
+                      <span className="text-[9px] font-mono text-neutral-500">{watermarkText.length}/35</span>
+                    </div>
+                    <input
+                      type="text"
+                      maxLength={35}
+                      value={watermarkText}
+                      onChange={(e) => setWatermarkText(e.target.value)}
+                      placeholder="DriaClip, @username, dll."
+                      className="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-1.5 text-xs text-neutral-100 font-mono focus:border-violet-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                {/* Image Overlay Upload + Scale + Opacity */}
+                {(watermarkMode === 'image' || watermarkMode === 'both') && (
+                  <div className="space-y-2.5 rounded-lg border border-neutral-800 bg-neutral-950 p-3">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-semibold text-neutral-300 flex items-center gap-1">
+                        <ImageIcon className="h-3 w-3 text-violet-400" />
+                        <span>{isId ? 'Gambar Overlay (PNG/JPG/WebP):' : 'Image Overlay:'}</span>
+                      </label>
+                      {watermarkImageDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setWatermarkImageDataUrl(undefined)}
+                          className="text-[10px] text-rose-400 hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>{isId ? 'Hapus' : 'Remove'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2.5">
+                      <label className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-dashed border-violet-500/60 bg-violet-950/20 text-[11px] font-semibold text-violet-300 hover:border-violet-400 cursor-pointer">
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>{watermarkImageDataUrl ? (isId ? 'Ganti Gambar' : 'Change Image') : (isId ? 'Unggah Gambar' : 'Upload Image')}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          onChange={handleImageUpload}
+                          className="hidden"
+                        />
+                      </label>
+                      {watermarkImageDataUrl && (
+                        <img
+                          src={watermarkImageDataUrl}
+                          alt="Watermark preview"
+                          className="h-10 w-14 object-contain rounded border border-neutral-800 bg-black p-0.5"
+                        />
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <div className="flex justify-between text-[10px] text-neutral-400 mb-1">
+                          <span>{isId ? 'Ukuran' : 'Size'}</span>
+                          <span className="font-mono text-violet-300">{watermarkImageScale}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="8"
+                          max="45"
+                          value={watermarkImageScale}
+                          onChange={(e) => setWatermarkImageScale(Number(e.target.value))}
+                          className="w-full h-1.5 accent-violet-500 bg-neutral-800 rounded-lg cursor-pointer"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-[10px] text-neutral-400 mb-1">
+                          <span>{isId ? 'Opasitas' : 'Opacity'}</span>
+                          <span className="font-mono text-violet-300">{watermarkImageOpacity}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="20"
+                          max="100"
+                          step="5"
+                          value={watermarkImageOpacity}
+                          onChange={(e) => setWatermarkImageOpacity(Number(e.target.value))}
+                          className="w-full h-1.5 accent-violet-500 bg-neutral-800 rounded-lg cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Theme & Position Selectors */}
                 <div className="grid grid-cols-2 gap-2 text-xs">
@@ -412,15 +537,24 @@ export const ClipFineTuneModal: React.FC<ClipFineTuneModalProps> = ({
 
                 {/* Live Badge Mini Preview */}
                 <div className="flex items-center justify-between p-2 rounded-lg bg-neutral-950 border border-neutral-800">
-                  <span className="text-[10px] text-neutral-400">{isId ? 'Hasil Tampilan Badge:' : 'Badge Preview:'}</span>
+                  <span className="text-[10px] text-neutral-400">{isId ? 'Hasil Tampilan Watermark:' : 'Watermark Preview:'}</span>
                   <WatermarkBadge
                     text={watermarkText || 'DriaClip'}
+                    mode={watermarkMode}
+                    imageDataUrl={watermarkImageDataUrl}
+                    imageScale={watermarkImageScale}
+                    imageOpacity={watermarkImageOpacity}
                     style={watermarkStyle}
                     size="xs"
                   />
                 </div>
               </div>
             )}
+          </div>
+
+          {/* Zero-padding AdSense slot inside Fine-Tune Modal */}
+          <div className="w-full p-0 overflow-visible">
+            <AdSenseSlot slotId="5462390377" format="auto" compact />
           </div>
 
           {/* Error Message */}

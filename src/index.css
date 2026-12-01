@@ -76,7 +76,7 @@ html:not(.dark) {
   background-size: 32px 32px;
 }
 
-/* Google AdSense container and cross-device responsive rules */
+/* Google AdSense container and cross-device responsive rules (auto-size, zero padding, zero clipping) */
 ins.adsbygoogle {
   display: block !important;
   background-color: transparent !important;
@@ -84,19 +84,17 @@ ins.adsbygoogle {
   max-width: 100% !important;
   margin-left: auto !important;
   margin-right: auto !important;
+  padding: 0 !important;
   text-align: center !important;
-  overflow: hidden !important;
-  transition: min-height 0.2s ease;
-}
-
-ins.adsbygoogle:not([data-ad-status="filled"]):not([data-ad-status="unfilled"]) {
-  min-height: 250px;
+  overflow: visible !important;
 }
 
 ins.adsbygoogle[data-ad-status="unfilled"] {
   display: none !important;
   min-height: 0 !important;
   height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
 }
 
 ins.adsbygoogle[data-ad-status="filled"] {
@@ -109,7 +107,7 @@ ins.adsbygoogle iframe {
   background-color: transparent !important;
   margin-left: auto !important;
   margin-right: auto !important;
-  border-radius: 0.75rem;
+  padding: 0 !important;
 }
 
 /* Shimmer Loading Skeleton Effect */

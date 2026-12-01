@@ -3,6 +3,7 @@ import { ExternalLink, ShieldCheck, Film, Scissors, Layers, Download } from 'luc
 import { Language, TRANSLATIONS } from '../i18n/translations';
 import { PageView } from './LegalAndInfoPages';
 import { DriaClipLogo } from './DriaClipLogo';
+import { AdSenseSlot } from './AdSenseSlot';
 
 interface FooterProps {
   lang: Language;
@@ -38,6 +39,7 @@ export const Footer: React.FC<FooterProps> = ({
   return (
     <footer className="border-t border-slate-200/80 dark:border-slate-800/90 bg-white dark:bg-[#0b0f19] pt-12 pb-10 text-slate-600 dark:text-slate-400 transition-colors">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-8">
+        <AdSenseSlot slotId="5462390377" format="auto" compact />
         {/* Top Footer Grid */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
           {/* Col 1: Brand & Tagline */}

@@ -31,7 +31,7 @@ export const SeoSections: React.FC<SeoSectionsProps> = ({ lang }) => {
   ];
 
   return (
-    <div className="space-y-8 py-4 max-w-full overflow-hidden">
+    <div className="space-y-8 py-4 max-w-full overflow-visible">
       {/* 1. Step-by-Step How It Works Guide Section */}
       <section id="guide" className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0f172a]/95 p-6 sm:p-8 space-y-6 shadow-lg backdrop-blur-md transition-colors">
         <div className="text-center max-w-2xl mx-auto space-y-2">
@@ -89,6 +89,9 @@ export const SeoSections: React.FC<SeoSectionsProps> = ({ lang }) => {
             </p>
           </div>
         </div>
+
+        {/* Guide Segment Ad Slot */}
+        <AdSenseSlot slotId="5462390377" format="auto" compact />
       </section>
 
       {/* Google AdSense Dual Slots: Break Between Guide and FAQ */}
@@ -147,6 +150,9 @@ export const SeoSections: React.FC<SeoSectionsProps> = ({ lang }) => {
             );
           })}
         </div>
+
+        {/* Bottom FAQ Ad Slot */}
+        <AdSenseSlot slotId="5462390377" format="auto" compact />
       </section>
     </div>
   );

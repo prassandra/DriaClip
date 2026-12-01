@@ -37,6 +37,7 @@ export interface SplitMarker {
 
 export type WatermarkPosition = 'safe-top-left' | 'safe-top-right' | 'center-top' | 'safe-bottom-left' | 'safe-bottom-right';
 export type WatermarkStyle = 'neon-glow' | 'glass-blur' | 'minimal-dark' | 'gradient-accent';
+export type WatermarkMode = 'text' | 'image' | 'both';
 
 export interface ClipConfig {
   durationMode: 'preset' | 'custom' | 'range';
@@ -55,7 +56,11 @@ export interface ClipConfig {
   cropPositionX?: number; // 0 to 100 (0 = Left, 50 = Center, 100 = Right)
   autoTrackSpeaker?: boolean; // automatically follow active speaker
   watermark?: boolean; // Secure DriaClip watermark on output clips (default: true)
+  watermarkMode?: WatermarkMode; // 'text' | 'image' | 'both'
   watermarkText?: string; // Custom watermark label inputted by user (default: 'DriaClip')
+  watermarkImageDataUrl?: string; // Base64 PNG/JPG/WebP image overlay
+  watermarkImageScale?: number; // Percentage of video width (8 - 45, default 18)
+  watermarkImageOpacity?: number; // Opacity percentage (20 - 100, default 90)
   watermarkPosition?: WatermarkPosition; // Strategic anti-crop placement
   watermarkStyle?: WatermarkStyle; // Visual badge theme style
 }
@@ -75,7 +80,11 @@ export interface GeneratedClip {
   trackingKeyframes?: TrackingKeyframe[]; // Dynamic camera path following the speaker
   autoTrackEnabled?: boolean;
   watermark?: boolean;
+  watermarkMode?: WatermarkMode;
   watermarkText?: string;
+  watermarkImageDataUrl?: string;
+  watermarkImageScale?: number;
+  watermarkImageOpacity?: number;
   watermarkPosition?: WatermarkPosition;
   watermarkStyle?: WatermarkStyle;
   exportQuality: ExportQuality;

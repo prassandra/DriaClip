@@ -21,12 +21,17 @@ import {
   Type,
   Palette,
   Sliders,
-  Check
+  Check,
+  Image as ImageIcon,
+  Upload,
+  Trash2
 } from 'lucide-react';
-import { GeneratedClip, VideoSourceMetadata, AspectRatio, WatermarkPosition, WatermarkStyle } from '../types/driaclip';
-import { formatTimeCode } from '../services/videoClipper';
+import { GeneratedClip, VideoSourceMetadata, AspectRatio, WatermarkPosition, WatermarkStyle, WatermarkMode } from '../types/driaclip';
+import { formatTimeCode, normalizeWatermarkImageFile } from '../services/videoClipper';
 import { Language } from '../i18n/translations';
 import { WatermarkBadge } from './WatermarkBadge';
+import { AdSenseSlot } from './AdSenseSlot';
+import { DownloadConfirmModal } from './DownloadConfirmModal';
 
 interface ClipPreviewModalProps {
   clip: GeneratedClip | null;
@@ -64,14 +69,23 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
 
   // Dynamic editable watermark settings
   const [hasWatermark, setHasWatermark] = useState<boolean>(clip.watermark !== false);
+  const [wmMode, setWmMode] = useState<WatermarkMode>(
+    clip.watermarkMode || (clip.watermarkImageDataUrl ? 'image' : 'text')
+  );
   const [wmText, setWmText] = useState<string>(clip.watermarkText || 'DriaClip');
+  const [wmImageDataUrl, setWmImageDataUrl] = useState<string | undefined>(clip.watermarkImageDataUrl);
+  const [wmImageScale, setWmImageScale] = useState<number>(clip.watermarkImageScale ?? 18);
+  const [wmImageOpacity, setWmImageOpacity] = useState<number>(clip.watermarkImageOpacity ?? 90);
   const [wmStyle, setWmStyle] = useState<WatermarkStyle>(clip.watermarkStyle || 'neon-glow');
   const [wmPosition, setWmPosition] = useState<WatermarkPosition>(clip.watermarkPosition || 'safe-top-left');
+  const [wmImgError, setWmImgError] = useState<string | null>(null);
 
   // Active tab in sidebar for high usability: 'frame' | 'watermark' | 'details'
   const [activeSidebarTab, setActiveSidebarTab] = useState<'frame' | 'watermark' | 'details'>('frame');
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
+  const [showDownloadConfirm, setShowDownloadConfirm] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const videoSrc = clip.videoBlobUrl || source.url;
   const effectiveYoutubeId = source.youtubeId || (source.url ? (() => {
@@ -91,11 +105,26 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
     if (clip) {
       setCropX(clip.cropPositionX ?? 50);
       setHasWatermark(clip.watermark !== false);
+      setWmMode(clip.watermarkMode || (clip.watermarkImageDataUrl ? 'image' : 'text'));
       setWmText(clip.watermarkText || 'DriaClip');
+      setWmImageDataUrl(clip.watermarkImageDataUrl);
+      setWmImageScale(clip.watermarkImageScale ?? 18);
+      setWmImageOpacity(clip.watermarkImageOpacity ?? 90);
       setWmStyle(clip.watermarkStyle || 'neon-glow');
       setWmPosition(clip.watermarkPosition || 'safe-top-left');
     }
-  }, [clip?.id, clip?.cropPositionX, clip?.watermark, clip?.watermarkText, clip?.watermarkStyle, clip?.watermarkPosition]);
+  }, [
+    clip?.id,
+    clip?.cropPositionX,
+    clip?.watermark,
+    clip?.watermarkMode,
+    clip?.watermarkText,
+    clip?.watermarkImageDataUrl,
+    clip?.watermarkImageScale,
+    clip?.watermarkImageOpacity,
+    clip?.watermarkStyle,
+    clip?.watermarkPosition,
+  ]);
 
   // Sync DOM property muted with React state
   useEffect(() => {
@@ -250,13 +279,18 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
   };
 
   // Helper to get active updated clip with latest crop & watermark values
-  const getUpdatedClip = (): GeneratedClip => ({
+  const getUpdatedClip = (overrides: Partial<GeneratedClip> = {}): GeneratedClip => ({
     ...clip,
     cropPositionX: cropX,
     watermark: hasWatermark,
+    watermarkMode: wmMode,
     watermarkText: wmText,
+    watermarkImageDataUrl: wmImageDataUrl,
+    watermarkImageScale: wmImageScale,
+    watermarkImageOpacity: wmImageOpacity,
     watermarkStyle: wmStyle,
     watermarkPosition: wmPosition,
+    ...overrides,
   });
 
   // Handler to adjust crop and notify parent
@@ -264,74 +298,83 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
     const clamped = Math.max(0, Math.min(100, Math.round(newX)));
     setCropX(clamped);
     onUpdateCrop?.(clamped);
-    if (onUpdateClip) {
-      onUpdateClip({
-        ...clip,
-        cropPositionX: clamped,
-        watermark: hasWatermark,
-        watermarkText: wmText,
-        watermarkStyle: wmStyle,
-        watermarkPosition: wmPosition,
-      });
-    }
+    onUpdateClip?.(getUpdatedClip({ cropPositionX: clamped }));
   };
 
   const handleWatermarkToggle = (checked: boolean) => {
     setHasWatermark(checked);
-    onUpdateClip?.({
-      ...clip,
-      cropPositionX: cropX,
-      watermark: checked,
-      watermarkText: wmText,
-      watermarkStyle: wmStyle,
-      watermarkPosition: wmPosition,
-    });
+    onUpdateClip?.(getUpdatedClip({ watermark: checked }));
+  };
+
+  const handleWatermarkModeChange = (mode: WatermarkMode) => {
+    setWmMode(mode);
+    onUpdateClip?.(getUpdatedClip({ watermarkMode: mode }));
   };
 
   const handleWatermarkTextChange = (text: string) => {
     setWmText(text);
-    onUpdateClip?.({
-      ...clip,
-      cropPositionX: cropX,
-      watermark: hasWatermark,
-      watermarkText: text,
-      watermarkStyle: wmStyle,
-      watermarkPosition: wmPosition,
-    });
+    onUpdateClip?.(getUpdatedClip({ watermarkText: text }));
+  };
+
+  const handleWatermarkImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setWmImgError(null);
+    try {
+      const dataUrl = await normalizeWatermarkImageFile(file);
+      const nextMode: WatermarkMode = wmMode === 'text' ? 'image' : wmMode;
+      setHasWatermark(true);
+      setWmMode(nextMode);
+      setWmImageDataUrl(dataUrl);
+      onUpdateClip?.(
+        getUpdatedClip({
+          watermark: true,
+          watermarkMode: nextMode,
+          watermarkImageDataUrl: dataUrl,
+        })
+      );
+    } catch (err: any) {
+      setWmImgError(err?.message || (isId ? 'Gagal memuat gambar watermark.' : 'Failed to load watermark image.'));
+    }
+  };
+
+  const handleRemoveWatermarkImage = () => {
+    setWmImageDataUrl(undefined);
+    onUpdateClip?.(getUpdatedClip({ watermarkImageDataUrl: undefined }));
+  };
+
+  const handleWatermarkScaleChange = (scale: number) => {
+    setWmImageScale(scale);
+    onUpdateClip?.(getUpdatedClip({ watermarkImageScale: scale }));
+  };
+
+  const handleWatermarkOpacityChange = (opacity: number) => {
+    setWmImageOpacity(opacity);
+    onUpdateClip?.(getUpdatedClip({ watermarkImageOpacity: opacity }));
   };
 
   const handleWatermarkStyleChange = (style: WatermarkStyle) => {
     setWmStyle(style);
-    onUpdateClip?.({
-      ...clip,
-      cropPositionX: cropX,
-      watermark: hasWatermark,
-      watermarkText: wmText,
-      watermarkStyle: style,
-      watermarkPosition: wmPosition,
-    });
+    onUpdateClip?.(getUpdatedClip({ watermarkStyle: style }));
   };
 
   const handleWatermarkPositionChange = (pos: WatermarkPosition) => {
     setWmPosition(pos);
-    onUpdateClip?.({
-      ...clip,
-      cropPositionX: cropX,
-      watermark: hasWatermark,
-      watermarkText: wmText,
-      watermarkStyle: wmStyle,
-      watermarkPosition: pos,
-    });
+    onUpdateClip?.(getUpdatedClip({ watermarkPosition: pos }));
   };
 
   const handleFinalDownload = async () => {
     if (isDownloading) return;
     const finalClip = getUpdatedClip();
     onUpdateClip?.(finalClip);
+    setDownloadError(null);
     setIsDownloading(true);
     setDownloadProgress(10);
     try {
       await onDownload(finalClip, (pct) => setDownloadProgress(pct));
+      setShowDownloadConfirm(false);
+    } catch (err: any) {
+      setDownloadError(err?.message || (isId ? 'Gagal memproses unduhan MP4.' : 'Failed to download MP4.'));
     } finally {
       setIsDownloading(false);
       setDownloadProgress(0);
@@ -509,6 +552,10 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
               {hasWatermark && (
                 <WatermarkBadge
                   text={wmText}
+                  mode={wmMode}
+                  imageDataUrl={wmImageDataUrl}
+                  imageScale={wmImageScale}
+                  imageOpacity={wmImageOpacity}
                   style={wmStyle}
                   position={wmPosition}
                   size="sm"
@@ -611,6 +658,10 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
               {hasWatermark && (
                 <WatermarkBadge
                   text={wmText}
+                  mode={wmMode}
+                  imageDataUrl={wmImageDataUrl}
+                  imageScale={wmImageScale}
+                  imageOpacity={wmImageOpacity}
                   style={wmStyle}
                   position={wmPosition}
                   size="sm"
@@ -859,40 +910,161 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
 
                 {hasWatermark ? (
                   <div className="space-y-3">
-                    {/* Manual Text Input */}
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[11px] font-semibold text-neutral-300 flex items-center gap-1">
-                          <Type className="h-3 w-3 text-violet-400" />
-                          <span>{isId ? 'Teks Watermark Manual:' : 'Watermark Custom Text:'}</span>
-                        </label>
-                        <span className="text-[10px] font-mono text-neutral-400">
-                          {wmText.length}/35
-                        </span>
-                      </div>
-                      <input
-                        type="text"
-                        value={wmText}
-                        onChange={(e) => handleWatermarkTextChange(e.target.value)}
-                        placeholder="Contoh: @namaanda, Channel, dll."
-                        maxLength={35}
-                        className="w-full px-3 py-1.5 rounded-lg border border-neutral-700 bg-neutral-950 text-white text-xs placeholder-neutral-500 focus:outline-hidden focus:border-violet-500 focus:ring-1 focus:ring-violet-500 font-medium"
-                      />
-                      {/* Suggestion Chips */}
-                      <div className="flex flex-wrap gap-1 pt-0.5">
-                        {['DriaClip', '@mychannel', 'Viral Clip', 'Kreator ID'].map((sug) => (
-                          <button
-                            key={sug}
-                            type="button"
-                            onClick={() => handleWatermarkTextChange(sug)}
-                            className="text-[10px] px-2 py-0.5 rounded-md border border-neutral-800 bg-neutral-900 text-neutral-300 hover:border-violet-500 hover:text-white transition-colors cursor-pointer"
-                          >
-                            {sug}
-                          </button>
-                        ))}
-                      </div>
+                    {/* Watermark Mode Selector */}
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {([
+                        { id: 'text', label: isId ? 'Teks' : 'Text' },
+                        { id: 'image', label: isId ? 'Gambar' : 'Image' },
+                        { id: 'both', label: isId ? 'Keduanya' : 'Both' },
+                      ] as { id: WatermarkMode; label: string }[]).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => handleWatermarkModeChange(m.id)}
+                          className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold transition-all cursor-pointer ${
+                            wmMode === m.id
+                              ? 'border-violet-500 bg-violet-600 text-white'
+                              : 'border-neutral-800 bg-neutral-950 text-neutral-300 hover:border-neutral-700'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
                     </div>
 
+                    {/* Manual Text Input */}
+                    {wmMode !== 'image' && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] font-semibold text-neutral-300 flex items-center gap-1">
+                            <Type className="h-3 w-3 text-violet-400" />
+                            <span>{isId ? 'Teks Watermark Manual:' : 'Watermark Custom Text:'}</span>
+                          </label>
+                          <span className="text-[10px] font-mono text-neutral-400">
+                            {wmText.length}/35
+                          </span>
+                        </div>
+                        <input
+                          type="text"
+                          value={wmText}
+                          onChange={(e) => handleWatermarkTextChange(e.target.value)}
+                          placeholder="Contoh: @namaanda, Channel, dll."
+                          maxLength={35}
+                          className="w-full px-3 py-1.5 rounded-lg border border-neutral-700 bg-neutral-950 text-white text-xs placeholder-neutral-500 focus:outline-hidden focus:border-violet-500 focus:ring-1 focus:ring-violet-500 font-medium"
+                        />
+                        {/* Suggestion Chips */}
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {['DriaClip', '@mychannel', 'Viral Clip', 'Kreator ID'].map((sug) => (
+                            <button
+                              key={sug}
+                              type="button"
+                              onClick={() => handleWatermarkTextChange(sug)}
+                              className="text-[10px] px-2 py-0.5 rounded-md border border-neutral-800 bg-neutral-900 text-neutral-300 hover:border-violet-500 hover:text-white transition-colors cursor-pointer"
+                            >
+                              {sug}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Image Overlay Controls */}
+                    {(wmMode === 'image' || wmMode === 'both') && (
+                      <div className="space-y-2.5 rounded-lg border border-neutral-800 bg-neutral-950 p-3">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] font-semibold text-neutral-300 flex items-center gap-1">
+                            <ImageIcon className="h-3 w-3 text-violet-400" />
+                            <span>{isId ? 'Image Overlay Watermark:' : 'Image Overlay Watermark:'}</span>
+                          </label>
+                          {wmImageDataUrl && (
+                            <button
+                              type="button"
+                              onClick={handleRemoveWatermarkImage}
+                              className="text-[10px] text-rose-400 hover:underline flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>{isId ? 'Hapus' : 'Remove'}</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <label className="flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg border border-dashed border-violet-500/60 bg-violet-950/20 text-[11px] font-semibold text-violet-300 hover:border-violet-400 cursor-pointer">
+                            <Upload className="h-3.5 w-3.5" />
+                            <span>{wmImageDataUrl ? (isId ? 'Ganti Gambar' : 'Change') : (isId ? 'Unggah PNG/WebP' : 'Upload PNG')}</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                              onChange={handleWatermarkImageUpload}
+                              className="hidden"
+                            />
+                          </label>
+                          {wmImageDataUrl && (
+                            <img
+                              src={wmImageDataUrl}
+                              alt="Watermark"
+                              className="h-9 w-12 object-contain rounded border border-neutral-800 bg-black p-0.5"
+                            />
+                          )}
+                        </div>
+
+                        {wmImgError && (
+                          <p className="text-[10px] text-rose-400">{wmImgError}</p>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                              <span>{isId ? 'Ukuran' : 'Size'}</span>
+                              <span className="font-mono text-violet-300">{wmImageScale}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min="8"
+                              max="45"
+                              value={wmImageScale}
+                              onChange={(e) => handleWatermarkScaleChange(Number(e.target.value))}
+                              className="w-full h-1.5 accent-violet-500 bg-neutral-800 rounded-lg cursor-pointer"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                              <span>{isId ? 'Opasitas' : 'Opacity'}</span>
+                              <span className="font-mono text-violet-300">{wmImageOpacity}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min="20"
+                              max="100"
+                              step="5"
+                              value={wmImageOpacity}
+                              onChange={(e) => handleWatermarkOpacityChange(Number(e.target.value))}
+                              className="w-full h-1.5 accent-violet-500 bg-neutral-800 rounded-lg cursor-pointer"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Style Selection */}
+                    {wmMode !== 'image' && (
+                      <div className="space-y-1.5">
+                        <label className="text-[11px] font-semibold text-neutral-300 flex items-center gap-1">
+                          <Palette className="h-3 w-3 text-violet-400" />
+                          <span>{isId ? 'Gaya Desain:' : 'Style:'}</span>
+                        </label>
+                        <select
+                          value={wmStyle}
+                          onChange={(e) => handleWatermarkStyleChange(e.target.value as WatermarkStyle)}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-700 bg-neutral-950 text-white text-xs focus:outline-hidden focus:border-violet-500"
+                        >
+                          <option value="neon-glow">Cyber Glow</option>
+                          <option value="glass-blur">Frosted Glass</option>
+                          <option value="gradient-accent">Sunset Aurora</option>
+                          <option value="minimal-dark">Obsidian Dark</option>
+                        </select>
+                      </div>
+                    )}
 
                     {/* Position Selection */}
                     <div className="space-y-1.5">
@@ -962,11 +1134,19 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
             )}
           </div>
 
-          {/* Download Action Footer */}
-          <div className="pt-3 border-t border-neutral-800 space-y-2">
+          {/* Download Action Footer with AdSense above Download button */}
+          <div className="pt-3 border-t border-neutral-800 space-y-2.5">
+            <div className="w-full p-0 overflow-visible">
+              <AdSenseSlot slotId="5462390377" format="auto" compact />
+            </div>
+
             <button
-              onClick={handleFinalDownload}
+              onClick={() => {
+                setDownloadError(null);
+                setShowDownloadConfirm(true);
+              }}
               disabled={isDownloading}
+              data-testid="preview-download-btn"
               className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-violet-600 hover:bg-violet-500 font-bold text-xs sm:text-sm text-white shadow-lg shadow-violet-950/40 transition-all cursor-pointer active:scale-98 disabled:opacity-60"
             >
               {isDownloading ? (
@@ -997,6 +1177,20 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
           </div>
         </div>
       </div>
+
+      <DownloadConfirmModal
+        isOpen={showDownloadConfirm}
+        mode="single"
+        clip={getUpdatedClip()}
+        isDownloading={isDownloading}
+        progress={downloadProgress}
+        error={downloadError}
+        lang={lang}
+        onConfirmDownload={handleFinalDownload}
+        onClose={() => {
+          if (!isDownloading) setShowDownloadConfirm(false);
+        }}
+      />
     </div>
   );
 };

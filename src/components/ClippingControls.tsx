@@ -14,12 +14,16 @@ import {
   Type,
   Palette,
   Eye,
-  Info
+  Info,
+  Image as ImageIcon,
+  Upload,
+  Trash2
 } from 'lucide-react';
-import { ClipConfig, AspectRatio, VerticalStyle, ExportQuality, VideoSourceMetadata, WatermarkStyle, WatermarkPosition } from '../types/driaclip';
+import { ClipConfig, AspectRatio, VerticalStyle, ExportQuality, VideoSourceMetadata, WatermarkStyle, WatermarkPosition, WatermarkMode } from '../types/driaclip';
 import { Language, TRANSLATIONS } from '../i18n/translations';
-import { formatTimeCode } from '../services/videoClipper';
+import { formatTimeCode, normalizeWatermarkImageFile } from '../services/videoClipper';
 import { WatermarkBadge } from './WatermarkBadge';
+import { AdSenseSlot } from './AdSenseSlot';
 
 interface ClippingControlsProps {
   config: ClipConfig;
@@ -53,12 +57,34 @@ export const ClippingControls: React.FC<ClippingControlsProps> = ({
   const [customInputVal, setCustomInputVal] = useState<string>(
     config.customDuration ? String(config.customDuration) : '60'
   );
+  const [watermarkImgError, setWatermarkImgError] = useState<string | null>(null);
 
   const updateConfig = <K extends keyof ClipConfig>(key: K, value: ClipConfig[K]) => {
     onChangeConfig({
       ...config,
       [key]: value,
     });
+  };
+
+  const handleWatermarkImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setWatermarkImgError(null);
+    try {
+      const dataUrl = await normalizeWatermarkImageFile(file);
+      onChangeConfig({
+        ...config,
+        watermark: true,
+        watermarkMode: config.watermarkMode === 'text' || !config.watermarkMode ? 'image' : config.watermarkMode,
+        watermarkImageDataUrl: dataUrl,
+        watermarkImageScale: config.watermarkImageScale ?? 18,
+        watermarkImageOpacity: config.watermarkImageOpacity ?? 90,
+      });
+    } catch (err: any) {
+      setWatermarkImgError(
+        err?.message || (isId ? 'Gagal memproses gambar watermark.' : 'Failed to process watermark image.')
+      );
+    }
   };
 
   const currentDurationSec = config.durationMode === 'custom'
@@ -258,6 +284,10 @@ export const ClippingControls: React.FC<ClippingControlsProps> = ({
             <span>{isId ? 'Pilih atau unggah video di atas untuk melihat pembagian durasi klip otomatis.' : 'Select or upload a video above to preview clip breakdown.'}</span>
           </div>
         )}
+      </div>
+
+      <div className="w-full p-0 overflow-visible">
+        <AdSenseSlot slotId="5462390377" format="auto" compact />
       </div>
 
       {/* Module 2: Pilihan Rasio Aspek (9:16, 16:9, 1:1) */}
@@ -605,7 +635,11 @@ export const ClippingControls: React.FC<ClippingControlsProps> = ({
         </div>
       </div>
 
-      {/* Module 4: Watermark Kustom & Perlindungan Konten — Manual Input, Aesthetic Themes & Strategic Anti-Crop */}
+      <div className="w-full p-0 overflow-visible">
+        <AdSenseSlot slotId="5462390377" format="auto" compact />
+      </div>
+
+      {/* Module 4: Watermark Kustom & Perlindungan Konten — Manual Input, Image Overlay & Strategic Anti-Crop */}
       <div className="rounded-2xl border border-violet-200/80 dark:border-violet-900/40 bg-violet-50/40 dark:bg-[#13112c]/40 p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-violet-200/60 dark:border-violet-900/40 pb-3.5">
           <label className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200 flex items-center gap-2">
@@ -649,64 +683,205 @@ export const ClippingControls: React.FC<ClippingControlsProps> = ({
 
         {config.watermark !== false && (
           <div className="space-y-5 pt-1 animate-in fade-in duration-200">
-            {/* 1. Manual Text Input (Bisa di-input / di-edit manual oleh pengunjung) */}
-            <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 p-4 space-y-3">
+            {/* 0. Mode Watermark: Teks / Gambar Overlay / Teks + Gambar */}
+            <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 p-4 space-y-2.5">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                  <Type className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
-                  <span>{isId ? 'Teks Watermark (Input / Edit Manual):' : 'Watermark Text (Manual Input & Edit):'}</span>
-                </label>
-                <span className="text-[10px] font-mono text-slate-400">
-                  {((config.watermarkText ?? 'DriaClip').length)}/35 {isId ? 'karakter' : 'chars'}
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                  <ImageIcon className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+                  <span>{isId ? 'Jenis Watermark' : 'Watermark Type'}</span>
+                </span>
+                <span className="text-[10px] font-mono font-bold text-violet-600 dark:text-violet-400">
+                  {(config.watermarkMode || 'text') === 'image'
+                    ? (isId ? 'Gambar Overlay' : 'Image Overlay')
+                    : (config.watermarkMode || 'text') === 'both'
+                    ? (isId ? 'Teks + Gambar' : 'Text + Image')
+                    : (isId ? 'Teks' : 'Text')}
                 </span>
               </div>
 
-              <div className="relative">
-                <input
-                  type="text"
-                  maxLength={35}
-                  value={config.watermarkText ?? 'DriaClip'}
-                  onChange={(e) => updateConfig('watermarkText', e.target.value)}
-                  placeholder={isId ? 'Ketik watermark Anda (contoh: @namachannel, DriaClip, dll.)' : 'Type watermark text (e.g. @username, Brand, DriaClip)'}
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 focus:outline-none transition-all font-mono font-medium"
-                />
-                {config.watermarkText && config.watermarkText !== 'DriaClip' && (
-                  <button
-                    type="button"
-                    onClick={() => updateConfig('watermarkText', 'DriaClip')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-slate-400 hover:text-violet-500 px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 cursor-pointer transition-colors"
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
-
-              {/* Quick suggestion chips */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium mr-1">
-                  {isId ? 'Pilihan Cepat:' : 'Quick Presets:'}
-                </span>
-                {[
-                  'DriaClip',
-                  '@Kreator',
-                  'Follow For More',
-                  'Official Video'
-                ].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => updateConfig('watermarkText', preset)}
-                    className={`text-[10px] font-mono px-2 py-0.5 rounded-md border transition-all cursor-pointer ${
-                      (config.watermarkText ?? 'DriaClip') === preset
-                        ? 'border-violet-500 bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 font-bold'
-                        : 'border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:border-violet-300 dark:hover:border-slate-700'
-                    }`}
-                  >
-                    {preset}
-                  </button>
-                ))}
+              <div className="grid grid-cols-3 gap-2">
+                {([
+                  { id: 'text', label: isId ? 'Teks' : 'Text' },
+                  { id: 'image', label: isId ? 'Gambar Overlay' : 'Image Overlay' },
+                  { id: 'both', label: isId ? 'Teks + Gambar' : 'Text + Image' },
+                ] as { id: WatermarkMode; label: string }[]).map((m) => {
+                  const active = (config.watermarkMode || 'text') === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      data-testid={`watermark-mode-${m.id}`}
+                      onClick={() => updateConfig('watermarkMode', m.id)}
+                      className={`py-2 px-2.5 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                        active
+                          ? 'border-violet-600 bg-violet-600 text-white shadow-sm'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:border-violet-400'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
+
+            {/* 1. Manual Text Input (Shown for 'text' and 'both') */}
+            {(config.watermarkMode || 'text') !== 'image' && (
+              <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                    <Type className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+                    <span>{isId ? 'Teks Watermark (Input / Edit Manual):' : 'Watermark Text (Manual Input & Edit):'}</span>
+                  </label>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {((config.watermarkText ?? 'DriaClip').length)}/35 {isId ? 'karakter' : 'chars'}
+                  </span>
+                </div>
+
+                <div className="relative">
+                  <input
+                    type="text"
+                    maxLength={35}
+                    value={config.watermarkText ?? 'DriaClip'}
+                    onChange={(e) => updateConfig('watermarkText', e.target.value)}
+                    placeholder={isId ? 'Ketik watermark Anda (contoh: @namachannel, DriaClip, dll.)' : 'Type watermark text (e.g. @username, Brand, DriaClip)'}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 focus:outline-none transition-all font-mono font-medium"
+                  />
+                  {config.watermarkText && config.watermarkText !== 'DriaClip' && (
+                    <button
+                      type="button"
+                      onClick={() => updateConfig('watermarkText', 'DriaClip')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-slate-400 hover:text-violet-500 px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 cursor-pointer transition-colors"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+
+                {/* Quick suggestion chips */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium mr-1">
+                    {isId ? 'Pilihan Cepat:' : 'Quick Presets:'}
+                  </span>
+                  {[
+                    'DriaClip',
+                    '@Kreator',
+                    'Follow For More',
+                    'Official Video'
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => updateConfig('watermarkText', preset)}
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded-md border transition-all cursor-pointer ${
+                        (config.watermarkText ?? 'DriaClip') === preset
+                          ? 'border-violet-500 bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 font-bold'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:border-violet-300 dark:hover:border-slate-700'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 2. Image Overlay Upload + Scale + Opacity (Shown for 'image' or 'both') */}
+            {(config.watermarkMode === 'image' || config.watermarkMode === 'both') && (
+              <div className="rounded-xl border border-violet-200 dark:border-violet-800/70 bg-white/95 dark:bg-slate-900/85 p-4 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                    <ImageIcon className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+                    <span>{isId ? 'Image Overlay Watermark (PNG/WebP/JPG/SVG)' : 'Image Overlay Watermark'}</span>
+                  </label>
+                  {config.watermarkImageDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateConfig('watermarkImageDataUrl', undefined)}
+                      className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>{isId ? 'Hapus Gambar' : 'Remove Image'}</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                  <label className="flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-violet-300 dark:border-violet-700 bg-violet-50/60 dark:bg-violet-950/30 hover:border-violet-500 text-xs font-bold text-violet-700 dark:text-violet-300 cursor-pointer transition-colors">
+                    <Upload className="h-4 w-4 shrink-0" />
+                    <span>
+                      {config.watermarkImageDataUrl
+                        ? (isId ? 'Ganti Gambar Watermark' : 'Change Watermark Image')
+                        : (isId ? 'Unggah Logo / Gambar Transparan (PNG)' : 'Upload Transparent Logo / PNG')}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      data-testid="watermark-image-input"
+                      onChange={handleWatermarkImageUpload}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {config.watermarkImageDataUrl && (
+                    <div className="flex items-center justify-center p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[repeating-conic-gradient(#1e293b_0%_25%,#0f172a_0%_50%)] bg-[length:12px_12px] shrink-0">
+                      <img
+                        src={config.watermarkImageDataUrl}
+                        alt="Watermark uploaded"
+                        className="h-12 w-20 object-contain"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {watermarkImgError && (
+                  <p className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">
+                    {watermarkImgError}
+                  </p>
+                )}
+
+                {/* Scale & Opacity Controls */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                      <span>{isId ? 'Ukuran Gambar:' : 'Image Size:'}</span>
+                      <span className="font-mono font-bold text-violet-600 dark:text-violet-400">
+                        {config.watermarkImageScale ?? 18}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="8"
+                      max="45"
+                      step="1"
+                      data-testid="watermark-image-scale"
+                      value={config.watermarkImageScale ?? 18}
+                      onChange={(e) => updateConfig('watermarkImageScale', Number(e.target.value))}
+                      className="w-full h-1.5 accent-violet-600 bg-slate-200 dark:bg-slate-800 rounded-lg cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                      <span>{isId ? 'Opasitas (Transparansi):' : 'Opacity:'}</span>
+                      <span className="font-mono font-bold text-violet-600 dark:text-violet-400">
+                        {config.watermarkImageOpacity ?? 90}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="20"
+                      max="100"
+                      step="5"
+                      data-testid="watermark-image-opacity"
+                      value={config.watermarkImageOpacity ?? 90}
+                      onChange={(e) => updateConfig('watermarkImageOpacity', Number(e.target.value))}
+                      className="w-full h-1.5 accent-violet-600 bg-slate-200 dark:bg-slate-800 rounded-lg cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
 
 
             {/* 3. Strategic Anti-Crop Positions & Live Mockup Preview */}
@@ -839,6 +1014,10 @@ export const ClippingControls: React.FC<ClippingControlsProps> = ({
                   >
                     <WatermarkBadge
                       text={config.watermarkText || 'DriaClip'}
+                      mode={config.watermarkMode || 'text'}
+                      imageDataUrl={config.watermarkImageDataUrl}
+                      imageScale={config.watermarkImageScale ?? 18}
+                      imageOpacity={config.watermarkImageOpacity ?? 90}
                       style={config.watermarkStyle || 'neon-glow'}
                       size="xs"
                     />
@@ -846,12 +1025,16 @@ export const ClippingControls: React.FC<ClippingControlsProps> = ({
                 </div>
 
                 <span className="text-[10px] text-slate-400 text-center leading-tight">
-                  {isId ? 'Tampilan badge pada video vertikal TikTok & Reels' : 'Simulated live appearance on TikTok & Reels'}
+                  {isId ? 'Tampilan watermark pada video vertikal TikTok & Reels' : 'Simulated live appearance on TikTok & Reels'}
                 </span>
               </div>
             </div>
           </div>
         )}
+      </div>
+
+      <div className="w-full p-0 overflow-visible">
+        <AdSenseSlot slotId="5462390377" format="auto" compact />
       </div>
 
       {/* Action Trigger Bar */}

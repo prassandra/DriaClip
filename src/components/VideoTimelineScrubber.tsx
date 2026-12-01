@@ -19,6 +19,7 @@ import { VideoSourceMetadata, SplitMarker, GeneratedClip } from '../types/driacl
 import { formatTimeCode } from '../services/videoClipper';
 import { Language, TRANSLATIONS } from '../i18n/translations';
 import { VideoPlayerSkeleton, TimelineWaveformSkeleton } from './ShimmerSkeleton';
+import { AdSenseSlot } from './AdSenseSlot';
 
 interface VideoTimelineScrubberProps {
   source: VideoSourceMetadata | null;
@@ -300,12 +301,14 @@ export const VideoTimelineScrubber: React.FC<VideoTimelineScrubberProps> = ({
             ))}
           </div>
         </div>
+
+        <AdSenseSlot slotId="5462390377" format="auto" compact />
       </div>
     );
   }
 
   return (
-    <div id="clipping-workspace" className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0f172a]/95 p-4 sm:p-6 shadow-lg backdrop-blur-md space-y-5 transition-colors max-w-full overflow-hidden">
+    <div id="clipping-workspace" className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0f172a]/95 p-4 sm:p-6 shadow-lg backdrop-blur-md space-y-5 transition-colors max-w-full overflow-visible">
       {/* Video Header & Status Badges */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 dark:border-slate-800/80 pb-3">
         <div className="min-w-0">
@@ -628,6 +631,9 @@ export const VideoTimelineScrubber: React.FC<VideoTimelineScrubberProps> = ({
           </div>
         </div>
       )}
+
+      {/* Timeline Segment Ad Slot */}
+      <AdSenseSlot slotId="5462390377" format="auto" compact />
     </div>
   );
 };

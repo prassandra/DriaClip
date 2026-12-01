@@ -4,7 +4,12 @@ import os from 'os';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { IncomingMessage, ServerResponse } from 'http';
-import type { TrackingKeyframe } from '../types/driaclip.ts';
+import type { TrackingKeyframe, WatermarkMode } from '../types/driaclip.ts';
+import {
+  getFFmpegImageOverlayParams,
+  parseImageDataUrl,
+  resolveWatermarkFlags,
+} from '../utils/watermarkHelpers.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -54,7 +59,11 @@ export interface RenderClipRequest {
   quality?: '1080p' | '720p' | '480p' | '360p';
   title?: string;
   watermark?: boolean;
+  watermarkMode?: WatermarkMode;
   watermarkText?: string;
+  watermarkImageDataUrl?: string;
+  watermarkImageScale?: number;
+  watermarkImageOpacity?: number;
   watermarkPosition?: 'safe-top-left' | 'safe-top-right' | 'center-top' | 'safe-bottom-left' | 'safe-bottom-right';
   watermarkStyle?: 'neon-glow' | 'glass-blur' | 'minimal-dark' | 'gradient-accent';
 }
@@ -195,6 +204,119 @@ function getWatermarkFilter(
   return `drawtext=text='[  ${cleanText.toUpperCase()}  ]':fontcolor=white@0.98:fontsize=${fs}:box=1:boxcolor=${boxColor}:boxborderw=${bw}:shadowcolor=black@0.90:shadowx=2:shadowy=2:x=${xExpr}:y=${yExpr}`;
 }
 
+function resolveTargetDimensions(
+  aspectRatio: '16:9' | '9:16' | '1:1',
+  quality: '1080p' | '720p' | '480p' | '360p'
+): { targetW: number; targetH: number } {
+  let targetW = 720;
+  let targetH = 1280;
+  if (quality === '1080p') {
+    targetW = aspectRatio === '9:16' ? 1080 : aspectRatio === '1:1' ? 1080 : 1920;
+    targetH = aspectRatio === '9:16' ? 1920 : aspectRatio === '1:1' ? 1080 : 1080;
+  } else if (quality === '720p') {
+    targetW = aspectRatio === '9:16' ? 720 : aspectRatio === '1:1' ? 720 : 1280;
+    targetH = aspectRatio === '9:16' ? 1280 : aspectRatio === '1:1' ? 720 : 720;
+  } else if (quality === '480p') {
+    targetW = aspectRatio === '9:16' ? 480 : aspectRatio === '1:1' ? 480 : 854;
+    targetH = aspectRatio === '9:16' ? 854 : aspectRatio === '1:1' ? 480 : 480;
+  } else if (quality === '360p') {
+    targetW = aspectRatio === '9:16' ? 360 : aspectRatio === '1:1' ? 360 : 640;
+    targetH = aspectRatio === '9:16' ? 640 : aspectRatio === '1:1' ? 360 : 360;
+  }
+  return {
+    targetW: targetW % 2 === 0 ? targetW : targetW - 1,
+    targetH: targetH % 2 === 0 ? targetH : targetH - 1,
+  };
+}
+
+function writeTempWatermarkImage(clipId: string, dataUrl?: string): string | null {
+  const parsed = parseImageDataUrl(dataUrl);
+  if (!parsed) return null;
+  const imgPath = path.join(CACHE_DIR, `${clipId}_wm.${parsed.ext}`);
+  fs.writeFileSync(imgPath, parsed.buffer);
+  return imgPath;
+}
+
+function appendVideoFilterArgs(
+  ffmpegArgs: string[],
+  options: RenderClipRequest,
+  targetW: number,
+  targetH: number,
+  wmImagePath: string | null,
+  finalClipPath: string
+): void {
+  const aspectRatio = options.aspectRatio || '9:16';
+  const verticalStyle = options.verticalStyle || 'center-crop';
+  const cropPositionX = options.cropPositionX ?? 50;
+
+  const flags = resolveWatermarkFlags({
+    watermark: options.watermark,
+    watermarkMode: options.watermarkMode,
+    hasWatermarkImage: !!wmImagePath,
+  });
+
+  const wmFilter = flags.drawText
+    ? getWatermarkFilter(
+        targetW,
+        targetH,
+        aspectRatio,
+        options.watermarkPosition,
+        options.watermarkText || 'DriaClip',
+        options.watermarkStyle || 'neon-glow'
+      )
+    : null;
+
+  let baseVf = '';
+  const isBlurBg = aspectRatio === '9:16' && verticalStyle === 'blur-background';
+
+  if (aspectRatio === '9:16') {
+    if (verticalStyle === 'letterbox') {
+      baseVf = `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
+    } else if (!isBlurBg) {
+      const cropRatio = Math.max(0, Math.min(100, Number(cropPositionX ?? 50))) / 100;
+      baseVf = `crop=w='if(gt(iw/ih,${targetW}/${targetH}),trunc(ih*${targetW}/${targetH}/2)*2,iw)':h='if(gt(iw/ih,${targetW}/${targetH}),ih,trunc(iw*${targetH}/${targetW}/2)*2)':x='(iw-out_w)*${cropRatio.toFixed(3)}':y='(ih-out_h)/2',scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1`;
+    }
+  } else if (aspectRatio === '1:1') {
+    const dim = targetW;
+    const ratio = Math.max(0, Math.min(100, Number(cropPositionX) || 50)) / 100;
+    baseVf = `crop=w='if(gt(iw/ih,1),ih,iw)':h='if(gt(iw/ih,1),ih,iw)':x='(iw-out_w)*${ratio.toFixed(3)}':y='(ih-out_h)/2',scale=${dim}:${dim}:flags=fast_bilinear,setsar=1`;
+  } else {
+    baseVf = `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
+  }
+
+  if (flags.drawImage && wmImagePath) {
+    const imgParams = getFFmpegImageOverlayParams(
+      targetW,
+      targetH,
+      aspectRatio,
+      options.watermarkPosition || 'safe-top-left',
+      options.watermarkImageScale,
+      options.watermarkImageOpacity,
+      flags.drawText
+    );
+    const wmScaleFilter = `[1:v]scale=w=${imgParams.widthPx}:h=-1:flags=lanczos,format=rgba,colorchannelmixer=aa=${imgParams.opacity}[wm]`;
+    const baseChain = isBlurBg
+      ? `[0:v]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1${wmFilter ? `,${wmFilter}` : ''}[base]`
+      : `[0:v]${baseVf}${wmFilter ? `,${wmFilter}` : ''}[base]`;
+
+    const filterComplex = `${baseChain};${wmScaleFilter};[base][wm]overlay=x=${imgParams.xExpr}:y=${imgParams.yExpr}:eof_action=repeat[outv]`;
+    ffmpegArgs.push('-filter_complex', filterComplex, '-map', '[outv]', '-map', '0:a?', ...getBaseEncoderArgs(finalClipPath));
+    return;
+  }
+
+  if (isBlurBg) {
+    const filterComplex = wmFilter
+      ? `[0:v]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[comp];[comp]${wmFilter}[outv]`
+      : `[0:v]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[outv]`;
+
+    ffmpegArgs.push('-filter_complex', filterComplex, '-map', '[outv]', '-map', '0:a?', ...getBaseEncoderArgs(finalClipPath));
+    return;
+  }
+
+  const vfStr = wmFilter ? `${baseVf},${wmFilter}` : baseVf;
+  ffmpegArgs.push('-vf', vfStr, '-map', '0:v', '-map', '0:a?', ...getBaseEncoderArgs(finalClipPath));
+}
+
 /**
  * Core handler to download & render clip into an authentic MP4 using yt-dlp and ffmpeg
  * with comfortable zoomed-out center-crop and optional full blur/letterbox.
@@ -225,6 +347,7 @@ export async function handleRenderClip(body: RenderClipRequest): Promise<{ fileP
   const clipId = `clip_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const rawClipPath = path.join(CACHE_DIR, `${clipId}_raw.mp4`);
   const finalClipPath = path.join(CACHE_DIR, `${clipId}_final.mp4`);
+  let wmImagePath: string | null = null;
 
   const findDownloadedRawFile = (): string | null => {
     if (fs.existsSync(rawClipPath)) {
@@ -250,6 +373,7 @@ export async function handleRenderClip(body: RenderClipRequest): Promise<{ fileP
     try {
       if (fs.existsSync(rawClipPath)) fs.unlinkSync(rawClipPath);
       if (fs.existsSync(finalClipPath)) fs.unlinkSync(finalClipPath);
+      if (wmImagePath && fs.existsSync(wmImagePath)) fs.unlinkSync(wmImagePath);
       const files = fs.readdirSync(CACHE_DIR);
       for (const f of files) {
         if (f.startsWith(clipId)) {
@@ -443,112 +567,24 @@ export async function handleRenderClip(body: RenderClipRequest): Promise<{ fileP
     }
 
     // 2. Determine target width & height
-    let targetW = 720;
-    let targetH = 1280;
-    if (quality === '1080p') {
-      targetW = aspectRatio === '9:16' ? 1080 : aspectRatio === '1:1' ? 1080 : 1920;
-      targetH = aspectRatio === '9:16' ? 1920 : aspectRatio === '1:1' ? 1080 : 1080;
-    } else if (quality === '720p') {
-      targetW = aspectRatio === '9:16' ? 720 : aspectRatio === '1:1' ? 720 : 1280;
-      targetH = aspectRatio === '9:16' ? 1280 : aspectRatio === '1:1' ? 720 : 720;
-    } else if (quality === '480p') {
-      targetW = aspectRatio === '9:16' ? 480 : aspectRatio === '1:1' ? 480 : 854;
-      targetH = aspectRatio === '9:16' ? 854 : aspectRatio === '1:1' ? 480 : 480;
-    } else if (quality === '360p') {
-      targetW = aspectRatio === '9:16' ? 360 : aspectRatio === '1:1' ? 360 : 640;
-      targetH = aspectRatio === '9:16' ? 640 : aspectRatio === '1:1' ? 360 : 360;
+    const { targetW, targetH } = resolveTargetDimensions(aspectRatio, quality);
+
+    const flags = resolveWatermarkFlags({
+      watermark: body.watermark,
+      watermarkMode: body.watermarkMode,
+      hasWatermarkImage: !!body.watermarkImageDataUrl,
+    });
+    if (flags.drawImage && body.watermarkImageDataUrl) {
+      wmImagePath = writeTempWatermarkImage(clipId, body.watermarkImageDataUrl);
     }
-
-    // Ensure even dimensions for H.264 encoder
-    targetW = targetW % 2 === 0 ? targetW : targetW - 1;
-    targetH = targetH % 2 === 0 ? targetH : targetH - 1;
-
-    const enableWatermark = body.watermark !== false;
-    const wmFilter = enableWatermark
-      ? getWatermarkFilter(targetW, targetH, aspectRatio, body.watermarkPosition, body.watermarkText || 'DriaClip', body.watermarkStyle || 'neon-glow')
-      : null;
 
     // -sn strictly disables and drops all subtitle streams so no captions appear or get cut off!
     const ffmpegArgs: string[] = ['-y', '-sn', '-i', finalRawPath];
-
-    if (aspectRatio === '9:16') {
-      if (verticalStyle === 'blur-background') {
-        // High-speed downscale-blur-upscale backdrop + sharp centered foreground
-        const filterComplex = wmFilter
-          ? `[0:v]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[comp];[comp]${wmFilter}[outv]`
-          : `[0:v]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[outv]`;
-
-        ffmpegArgs.push(
-          '-filter_complex',
-          filterComplex,
-          '-map',
-          '[outv]',
-          '-map',
-          '0:a?',
-          ...getBaseEncoderArgs(finalClipPath)
-        );
-      } else if (verticalStyle === 'letterbox') {
-        // Crisp 16:9 centered with pure black letterbox bars top & bottom
-        const vfStr = wmFilter
-          ? `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${wmFilter}`
-          : `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
-
-        ffmpegArgs.push(
-          '-vf',
-          vfStr,
-          '-map',
-          '0:v',
-          '-map',
-          '0:a?',
-          ...getBaseEncoderArgs(finalClipPath)
-        );
-      } else {
-        // Crop-first 9:16 vertical crop with manual pan (cropPositionX) — faster & safe for any input aspect ratio
-        const cropRatio = Math.max(0, Math.min(100, Number(cropPositionX ?? 50))) / 100;
-        const baseVf = `crop=w='if(gt(iw/ih,${targetW}/${targetH}),trunc(ih*${targetW}/${targetH}/2)*2,iw)':h='if(gt(iw/ih,${targetW}/${targetH}),ih,trunc(iw*${targetH}/${targetW}/2)*2)':x='(iw-out_w)*${cropRatio.toFixed(3)}':y='(ih-out_h)/2',scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1`;
-        const vfStr = wmFilter ? `${baseVf},${wmFilter}` : baseVf;
-
-        ffmpegArgs.push(
-          '-vf',
-          vfStr,
-          '-map',
-          '0:v',
-          '-map',
-          '0:a?',
-          ...getBaseEncoderArgs(finalClipPath)
-        );
-      }
-    } else if (aspectRatio === '1:1') {
-      const dim = targetW;
-      const ratio = Math.max(0, Math.min(100, Number(cropPositionX) || 50)) / 100;
-      const baseVf = `crop=w='if(gt(iw/ih,1),ih,iw)':h='if(gt(iw/ih,1),ih,iw)':x='(iw-out_w)*${ratio.toFixed(3)}':y='(ih-out_h)/2',scale=${dim}:${dim}:flags=fast_bilinear,setsar=1`;
-      const vfStr = wmFilter ? `${baseVf},${wmFilter}` : baseVf;
-
-      ffmpegArgs.push(
-        '-vf',
-        vfStr,
-        '-map',
-        '0:v',
-        '-map',
-        '0:a?',
-        ...getBaseEncoderArgs(finalClipPath)
-      );
-    } else {
-      // 16:9 landscape format
-      const vfStr = wmFilter
-        ? `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${wmFilter}`
-        : `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
-
-      ffmpegArgs.push(
-        '-vf',
-        vfStr,
-        '-map',
-        '0:v',
-        '-map',
-        '0:a?',
-        ...getBaseEncoderArgs(finalClipPath)
-      );
+    if (wmImagePath) {
+      ffmpegArgs.push('-i', wmImagePath);
     }
+
+    appendVideoFilterArgs(ffmpegArgs, body, targetW, targetH, wmImagePath, finalClipPath);
 
     await execFileAsync('/usr/bin/ffmpeg', ffmpegArgs, { timeout: ffmpegTimeoutMs });
 
@@ -587,37 +623,26 @@ export async function handleRenderLocalClip(
 
   const clipId = `local_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const finalClipPath = path.join(CACHE_DIR, `${clipId}_final.mp4`);
+  let wmImagePath: string | null = null;
 
   const cleanup = () => {
     try {
       if (fs.existsSync(finalClipPath)) fs.unlinkSync(finalClipPath);
+      if (wmImagePath && fs.existsSync(wmImagePath)) fs.unlinkSync(wmImagePath);
     } catch {}
   };
 
   try {
-    let targetW = 720;
-    let targetH = 1280;
-    if (quality === '1080p') {
-      targetW = aspectRatio === '9:16' ? 1080 : aspectRatio === '1:1' ? 1080 : 1920;
-      targetH = aspectRatio === '9:16' ? 1920 : aspectRatio === '1:1' ? 1080 : 1080;
-    } else if (quality === '720p') {
-      targetW = aspectRatio === '9:16' ? 720 : aspectRatio === '1:1' ? 720 : 1280;
-      targetH = aspectRatio === '9:16' ? 1280 : aspectRatio === '1:1' ? 720 : 720;
-    } else if (quality === '480p') {
-      targetW = aspectRatio === '9:16' ? 480 : aspectRatio === '1:1' ? 480 : 854;
-      targetH = aspectRatio === '9:16' ? 854 : aspectRatio === '1:1' ? 480 : 480;
-    } else if (quality === '360p') {
-      targetW = aspectRatio === '9:16' ? 360 : aspectRatio === '1:1' ? 360 : 640;
-      targetH = aspectRatio === '9:16' ? 640 : aspectRatio === '1:1' ? 360 : 360;
+    const { targetW, targetH } = resolveTargetDimensions(aspectRatio, quality);
+
+    const flags = resolveWatermarkFlags({
+      watermark: options.watermark,
+      watermarkMode: options.watermarkMode,
+      hasWatermarkImage: !!options.watermarkImageDataUrl,
+    });
+    if (flags.drawImage && options.watermarkImageDataUrl) {
+      wmImagePath = writeTempWatermarkImage(clipId, options.watermarkImageDataUrl);
     }
-
-    targetW = targetW % 2 === 0 ? targetW : targetW - 1;
-    targetH = targetH % 2 === 0 ? targetH : targetH - 1;
-
-    const enableWatermark = options.watermark !== false;
-    const wmFilter = enableWatermark
-      ? getWatermarkFilter(targetW, targetH, aspectRatio, options.watermarkPosition, options.watermarkText || 'DriaClip', options.watermarkStyle || 'neon-glow')
-      : null;
 
     const ffmpegTimeoutMs = Math.max(300000, safeDuration * 5000);
 
@@ -628,88 +653,19 @@ export async function handleRenderLocalClip(
       '-accurate_seek',
       '-i',
       sourceFilePath,
+    ];
+    if (wmImagePath) {
+      ffmpegArgs.push('-i', wmImagePath);
+    }
+    ffmpegArgs.push(
       '-t',
       String(safeDuration),
       '-sn',
       '-avoid_negative_ts',
-      'make_zero',
-    ];
+      'make_zero'
+    );
 
-    if (aspectRatio === '9:16') {
-      if (verticalStyle === 'blur-background') {
-        const filterComplex = wmFilter
-          ? `[0:v]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[comp];[comp]${wmFilter}[outv]`
-          : `[0:v]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320:(in_w-180)/2:(in_h-320)/2,boxblur=5:2,scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1[bg];[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[outv]`;
-
-        ffmpegArgs.push(
-          '-filter_complex',
-          filterComplex,
-          '-map',
-          '[outv]',
-          '-map',
-          '0:a?',
-          ...getBaseEncoderArgs(finalClipPath)
-        );
-      } else if (verticalStyle === 'letterbox') {
-        const vfStr = wmFilter
-          ? `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${wmFilter}`
-          : `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
-
-        ffmpegArgs.push(
-          '-vf',
-          vfStr,
-          '-map',
-          '0:v',
-          '-map',
-          '0:a?',
-          ...getBaseEncoderArgs(finalClipPath)
-        );
-      } else {
-        // Crop-first 9:16 vertical crop with manual pan (cropPositionX) — faster & safe for any input aspect ratio
-        const cropRatio = Math.max(0, Math.min(100, Number(options.cropPositionX ?? 50))) / 100;
-        const baseVf = `crop=w='if(gt(iw/ih,${targetW}/${targetH}),trunc(ih*${targetW}/${targetH}/2)*2,iw)':h='if(gt(iw/ih,${targetW}/${targetH}),ih,trunc(iw*${targetH}/${targetW}/2)*2)':x='(iw-out_w)*${cropRatio.toFixed(3)}':y='(ih-out_h)/2',scale=${targetW}:${targetH}:flags=fast_bilinear,setsar=1`;
-        const vfStr = wmFilter ? `${baseVf},${wmFilter}` : baseVf;
-
-        ffmpegArgs.push(
-          '-vf',
-          vfStr,
-          '-map',
-          '0:v',
-          '-map',
-          '0:a?',
-          ...getBaseEncoderArgs(finalClipPath)
-        );
-      }
-    } else if (aspectRatio === '1:1') {
-      const dim = targetW;
-      const ratio = Math.max(0, Math.min(100, Number(cropPositionX) || 50)) / 100;
-      const baseVf = `crop=w='if(gt(iw/ih,1),ih,iw)':h='if(gt(iw/ih,1),ih,iw)':x='(iw-out_w)*${ratio.toFixed(3)}':y='(ih-out_h)/2',scale=${dim}:${dim}:flags=fast_bilinear,setsar=1`;
-      const vfStr = wmFilter ? `${baseVf},${wmFilter}` : baseVf;
-
-      ffmpegArgs.push(
-        '-vf',
-        vfStr,
-        '-map',
-        '0:v',
-        '-map',
-        '0:a?',
-        ...getBaseEncoderArgs(finalClipPath)
-      );
-    } else {
-      const vfStr = wmFilter
-        ? `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${wmFilter}`
-        : `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
-
-      ffmpegArgs.push(
-        '-vf',
-        vfStr,
-        '-map',
-        '0:v',
-        '-map',
-        '0:a?',
-        ...getBaseEncoderArgs(finalClipPath)
-      );
-    }
+    appendVideoFilterArgs(ffmpegArgs, options, targetW, targetH, wmImagePath, finalClipPath);
 
     await execFileAsync('/usr/bin/ffmpeg', ffmpegArgs, { timeout: ffmpegTimeoutMs });
 

@@ -1,5 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Megaphone } from 'lucide-react';
+import React, { useEffect, useRef } from 'react';
 
 interface AdSenseSlotProps {
   slotId?: string;
@@ -7,18 +6,14 @@ interface AdSenseSlotProps {
   format?: 'auto' | 'fluid' | 'rectangle' | 'horizontal';
   className?: string;
   fullWidthResponsive?: boolean;
-  minHeight?: number;
-  label?: string;
   compact?: boolean;
 }
 
-type AdState = 'loading' | 'filled' | 'unfilled';
-
 /**
  * AdSenseSlot:
- * - Renders official Google AdSense <ins class="adsbygoogle"> in every placement.
+ * - Zero padding and overflow-visible so Google AdSense creatives never clip or shrink.
+ * - Keeps <ins class="adsbygoogle"> mounted and auto-sized natively by AdSense (no artificial timer unmount).
  * - Initializes ads via IntersectionObserver + rAF-debounced ResizeObserver without ResizeObserver loops.
- * - Collapses cleanly when AdSense marks the unit as unfilled or is blocked, without showing promo placeholders.
  */
 export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
   slotId = '5462390377',
@@ -26,68 +21,15 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
   format = 'auto',
   className = '',
   fullWidthResponsive = true,
-  label = 'Iklan Sponsor',
-  compact = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const insRef = useRef<HTMLModElement>(null);
-  const [adState, setAdState] = useState<AdState>('loading');
   const isPushed = useRef(false);
 
   useEffect(() => {
     const el = insRef.current;
     const wrapper = containerRef.current;
     if (!el) return;
-
-    let unfilledTimer: ReturnType<typeof setTimeout> | null = null;
-    let hasEnteredViewport = false;
-
-    const startUnfilledTimer = () => {
-      if (unfilledTimer) return;
-      // Collapse cleanly if still unfilled/blocked 3.5s after entering viewport
-      unfilledTimer = setTimeout(() => {
-        setAdState((prev) => (prev === 'loading' ? 'unfilled' : prev));
-      }, 3500);
-    };
-
-    const evaluateAdStatus = () => {
-      const adStatus = el.getAttribute('data-ad-status');
-      const pushedStatus = el.getAttribute('data-adsbygoogle-status');
-      const iframe = el.querySelector('iframe');
-
-      if (adStatus === 'filled') {
-        setAdState('filled');
-        return;
-      }
-
-      if (adStatus === 'unfilled') {
-        setAdState('unfilled');
-        return;
-      }
-
-      // Some responsive AdSense units render an iframe with explicit non-zero height before setting data-ad-status
-      if (pushedStatus === 'done' && iframe) {
-        const iframeHeight = iframe.getBoundingClientRect().height;
-        const iframeAttrHeight = parseInt(iframe.getAttribute('height') || '0', 10);
-        const insHeightAttr = parseInt((el as HTMLElement).style.height || '0', 10);
-        if ((iframeHeight > 40 || iframeAttrHeight > 40) && insHeightAttr > 40) {
-          setAdState('filled');
-        }
-      }
-    };
-
-    evaluateAdStatus();
-
-    const observer = new MutationObserver(() => {
-      evaluateAdStatus();
-    });
-
-    observer.observe(el, {
-      attributes: true,
-      childList: true,
-      subtree: true,
-      attributeFilter: ['data-ad-status', 'data-adsbygoogle-status', 'style', 'height'],
-    });
 
     const tryPushAd = () => {
       if (isPushed.current) return true;
@@ -100,7 +42,7 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
 
       // Ensure container has measurable width before pushing to avoid availableWidth=0 errors
       const width = el.offsetWidth || el.getBoundingClientRect().width;
-      if (width < 100) {
+      if (width < 50) {
         return false;
       }
 
@@ -118,9 +60,9 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
 
     const pushTimer = setTimeout(() => {
       tryPushAd();
-    }, 100);
+    }, 120);
 
-    // Retry pushing if element becomes visible/resized later (e.g. tab switch)
+    // Retry pushing if element becomes visible/resized later (e.g. modal open or tab switch)
     let resizeObserver: ResizeObserver | null = null;
     let resizeRafId: number | null = null;
     if (typeof ResizeObserver !== 'undefined') {
@@ -140,93 +82,56 @@ export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
       resizeObserver.observe(el);
     }
 
-    // Trigger unfilled collapse timer only once slot approaches viewport
     let intersectionObserver: IntersectionObserver | null = null;
     if (typeof IntersectionObserver !== 'undefined' && wrapper) {
       intersectionObserver = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
-            if (entry.isIntersecting && !hasEnteredViewport) {
-              hasEnteredViewport = true;
+            if (entry.isIntersecting) {
               if (tryPushAd()) {
                 resizeObserver?.disconnect();
               }
-              startUnfilledTimer();
               intersectionObserver?.disconnect();
             }
           }
         },
-        { rootMargin: '350px 0px' }
+        { rootMargin: '400px 0px' }
       );
       intersectionObserver.observe(wrapper);
-    } else {
-      startUnfilledTimer();
     }
 
     return () => {
-      observer.disconnect();
       if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
       if (resizeObserver) resizeObserver.disconnect();
       if (intersectionObserver) intersectionObserver.disconnect();
       clearTimeout(pushTimer);
-      if (unfilledTimer) clearTimeout(unfilledTimer);
     };
   }, [slotId, adClient]);
-
-  const isFilled = adState === 'filled';
-  const isUnfilled = adState === 'unfilled';
-
-  const outerSpacing = compact
-    ? 'w-full max-w-full my-0 px-0'
-    : 'w-full max-w-full sm:max-w-3xl lg:max-w-5xl mx-auto my-3 sm:my-4 px-1 sm:px-2';
-
-  if (isUnfilled) {
-    return null;
-  }
 
   return (
     <div
       ref={containerRef}
-      className={`adsense-wrapper ${outerSpacing} ${className}`}
+      className={`adsense-wrapper w-full max-w-full p-0 m-0 overflow-visible ${className}`}
+      style={{ padding: 0 }}
     >
-      <div
-        className={`relative w-full rounded-2xl transition-colors duration-300 overflow-hidden ${
-          isFilled
-            ? 'p-2 sm:p-3 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800/90 shadow-md'
-            : 'bg-transparent'
-        }`}
-      >
-        {isFilled && (
-          <div className="w-full flex items-center justify-between px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 select-none">
-            <span className="flex items-center gap-1.5">
-              <Megaphone className="h-3 w-3 text-violet-500" />
-              <span>{label}</span>
-            </span>
-            <span className="font-mono text-[9px] text-slate-400 dark:text-slate-600">
-              clip.driacom.com
-            </span>
-          </div>
-        )}
-
-        <div className="block w-full relative z-10">
-          <ins
-            ref={insRef}
-            className="adsbygoogle"
-            style={{
-              display: 'block',
-              width: '100%',
-              maxWidth: '100%',
-              backgroundColor: 'transparent',
-              margin: '0 auto',
-              textAlign: 'center',
-            }}
-            data-ad-client={adClient}
-            data-ad-slot={slotId}
-            data-ad-format={format}
-            data-full-width-responsive={fullWidthResponsive ? 'true' : 'false'}
-          />
-        </div>
-      </div>
+      <ins
+        ref={insRef}
+        className="adsbygoogle"
+        style={{
+          display: 'block',
+          width: '100%',
+          maxWidth: '100%',
+          padding: 0,
+          margin: '0 auto',
+          backgroundColor: 'transparent',
+          textAlign: 'center',
+          overflow: 'visible',
+        }}
+        data-ad-client={adClient}
+        data-ad-slot={slotId}
+        data-ad-format={format}
+        data-full-width-responsive={fullWidthResponsive ? 'true' : 'false'}
+      />
     </div>
   );
 };
@@ -248,9 +153,11 @@ export const AdSlotGrid: React.FC<AdSlotGridProps> = ({
       : 'grid-cols-1 md:grid-cols-2';
 
   return (
-    <div className={`w-full grid ${gridColsClass} gap-4 ${className}`}>
+    <div className={`w-full grid ${gridColsClass} gap-4 p-0 overflow-visible ${className}`}>
       {Array.from({ length: columns }).map((_, idx) => (
-        <AdSenseSlot key={idx} slotId={slotId} format="auto" compact />
+        <div key={idx} className="min-w-0 w-full p-0 overflow-visible">
+          <AdSenseSlot slotId={slotId} format="auto" compact />
+        </div>
       ))}
     </div>
   );

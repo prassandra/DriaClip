@@ -1,4 +1,48 @@
-import { AspectRatio, VerticalStyle, GeneratedClip, ExportQuality, TrackingKeyframe, WatermarkPosition, WatermarkStyle } from '../types/driaclip';
+import { AspectRatio, VerticalStyle, GeneratedClip, ExportQuality, TrackingKeyframe, WatermarkPosition, WatermarkStyle, WatermarkMode } from '../types/driaclip';
+import { getCanvasImageOverlayRect, resolveWatermarkFlags } from '../utils/watermarkHelpers';
+
+/**
+ * Resizes and normalizes an uploaded watermark image (PNG, JPG, WebP, SVG)
+ * into a compact transparent PNG data URL (max 480px) so previews and FFmpeg overlays stay fast.
+ */
+export async function normalizeWatermarkImageFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca berkas gambar watermark.'));
+    reader.onload = () => {
+      const srcUrl = String(reader.result || '');
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 480;
+          let targetW = img.naturalWidth || 240;
+          let targetH = img.naturalHeight || 240;
+          if (targetW > maxDim || targetH > maxDim) {
+            const scale = Math.min(maxDim / targetW, maxDim / targetH);
+            targetW = Math.max(16, Math.round(targetW * scale));
+            targetH = Math.max(16, Math.round(targetH * scale));
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(srcUrl);
+            return;
+          }
+          ctx.clearRect(0, 0, targetW, targetH);
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          resolve(canvas.toDataURL('image/png'));
+        } catch (err) {
+          reject(err);
+        }
+      };
+      img.onerror = () => reject(new Error('Format gambar tidak dapat dimuat. Gunakan PNG, JPG, WebP, atau SVG.'));
+      img.src = srcUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 /**
  * Draws a distinct, tamper-resistant customized watermark badge onto a canvas frame.
@@ -926,7 +970,11 @@ export async function renderClipBlob(
   watermark: boolean = true,
   watermarkPosition: WatermarkPosition = 'safe-top-left',
   watermarkText: string = 'DriaClip',
-  watermarkStyle: WatermarkStyle = 'neon-glow'
+  watermarkStyle: WatermarkStyle = 'neon-glow',
+  watermarkMode: WatermarkMode = 'text',
+  watermarkImageDataUrl?: string,
+  watermarkImageScale: number = 18,
+  watermarkImageOpacity: number = 90
 ): Promise<{ blob: Blob; url: string; size: number; extension: 'mp4' | 'webm' }> {
   return new Promise(async (resolve, reject) => {
     if (!videoUrl || videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be')) {
@@ -993,10 +1041,43 @@ export async function renderClipBlob(
       return;
     }
 
-    // Pre-cache watermark badge offscreen so per-frame drawing takes < 0.05ms (zero CPU stutter)
+    // Pre-cache watermark badge / image overlay offscreen so per-frame drawing takes < 0.05ms
+    const wmFlags = resolveWatermarkFlags({
+      watermark,
+      watermarkMode,
+      hasWatermarkImage: !!watermarkImageDataUrl,
+    });
+
     let wmInfo: { canvas: HTMLCanvasElement; x: number; y: number } | null = null;
-    if (watermark) {
+    if (wmFlags.drawText) {
       wmInfo = createWatermarkOffscreenCanvas(targetW, targetH, aspectRatio, watermarkPosition, watermarkText, watermarkStyle);
+    }
+
+    let wmImgEl: HTMLImageElement | null = null;
+    let wmImgRect: { x: number; y: number; width: number; height: number; opacity: number } | null = null;
+    if (wmFlags.drawImage && watermarkImageDataUrl) {
+      try {
+        wmImgEl = await new Promise<HTMLImageElement>((resImg, rejImg) => {
+          const img = new Image();
+          img.onload = () => resImg(img);
+          img.onerror = () => rejImg(new Error('Watermark image load failed'));
+          img.src = watermarkImageDataUrl;
+        });
+        wmImgRect = getCanvasImageOverlayRect(
+          targetW,
+          targetH,
+          wmImgEl.naturalWidth || 200,
+          wmImgEl.naturalHeight || 200,
+          aspectRatio,
+          watermarkPosition,
+          watermarkImageScale,
+          watermarkImageOpacity,
+          wmFlags.drawText
+        );
+      } catch {
+        wmImgEl = null;
+        wmImgRect = null;
+      }
     }
 
     try {
@@ -1290,9 +1371,15 @@ export async function renderClipBlob(
           ctx.drawImage(video, 0, 0, targetW, targetH);
         }
 
-        // Blit pre-cached watermark badge in 0.05ms
+        // Blit pre-cached watermark badge and/or image overlay
         if (wmInfo) {
           ctx.drawImage(wmInfo.canvas, wmInfo.x, wmInfo.y);
+        }
+        if (wmImgEl && wmImgRect) {
+          ctx.save();
+          ctx.globalAlpha = wmImgRect.opacity;
+          ctx.drawImage(wmImgEl, wmImgRect.x, wmImgRect.y, wmImgRect.width, wmImgRect.height);
+          ctx.restore();
         }
 
         // Check if reached clip end time (or video ended)
@@ -1408,7 +1495,11 @@ export async function downloadServerRenderedClip(
       quality: clip.exportQuality || '1080p',
       title: clip.title,
       watermark: clip.watermark !== false,
+      watermarkMode: clip.watermarkMode || (clip.watermarkImageDataUrl ? 'image' : 'text'),
       watermarkText: clip.watermarkText || 'DriaClip',
+      watermarkImageDataUrl: clip.watermarkImageDataUrl,
+      watermarkImageScale: clip.watermarkImageScale ?? 18,
+      watermarkImageOpacity: clip.watermarkImageOpacity ?? 90,
       watermarkPosition: clip.watermarkPosition || 'safe-top-left',
       watermarkStyle: clip.watermarkStyle || 'neon-glow',
     }),
@@ -1492,8 +1583,13 @@ export async function downloadServerRenderedLocalClip(
   blobOrFile: Blob | File,
   onProgress?: (percent: number) => void
 ): Promise<{ blob: Blob; url: string }> {
-  // For files > 2MB, use chunked upload + server cache so Klip 2..N don't re-upload
-  if (blobOrFile.size > 2 * 1024 * 1024) {
+  const hasCustomImagePayload =
+    clip.watermark !== false &&
+    (clip.watermarkMode === 'image' || clip.watermarkMode === 'both') &&
+    !!clip.watermarkImageDataUrl;
+
+  // For files > 2MB OR when carrying an image watermark data URL, use chunked upload + JSON body
+  if (blobOrFile.size > 2 * 1024 * 1024 || hasCustomImagePayload) {
     onProgress?.(10);
 
     const runChunkedRender = async (allowRetry: boolean): Promise<{ blob: Blob; url: string }> => {
@@ -1521,7 +1617,11 @@ export async function downloadServerRenderedLocalClip(
             quality: clip.exportQuality || '720p',
             title: clip.title || 'clip',
             watermark: clip.watermark !== false,
+            watermarkMode: clip.watermarkMode || (clip.watermarkImageDataUrl ? 'image' : 'text'),
             watermarkText: clip.watermarkText || 'DriaClip',
+            watermarkImageDataUrl: clip.watermarkImageDataUrl,
+            watermarkImageScale: clip.watermarkImageScale ?? 18,
+            watermarkImageOpacity: clip.watermarkImageOpacity ?? 90,
             watermarkPosition: clip.watermarkPosition || 'safe-top-left',
             watermarkStyle: clip.watermarkStyle || 'neon-glow',
           }),
