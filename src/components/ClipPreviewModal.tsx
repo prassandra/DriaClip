@@ -377,6 +377,10 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
 
   const handleFinalDownload = async () => {
     if (isDownloading) return;
+    if (videoRef.current && !videoRef.current.paused) {
+      videoRef.current.pause();
+    }
+    setIsPlaying(false);
     const finalClip = getUpdatedClip();
     onUpdateClip?.(finalClip);
     setDownloadError(null);

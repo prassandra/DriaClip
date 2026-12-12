@@ -1060,6 +1060,7 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
   // Download single clip directly into user storage!
   const executeDownloadSingle = async (clip: GeneratedClip): Promise<boolean> => {
     setDownloadError(null);
+    setActivePlayingClipId(null);
     // 1. If video blob already generated, download immediately!
     if (clip.videoBlobUrl) {
       downloadClipAsMp4(clip, undefined, clip.videoExtension);
@@ -1186,6 +1187,7 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
   const executeBatchDownloadZip = async (): Promise<boolean> => {
     if (clips.length === 0) return false;
     setDownloadError(null);
+    setActivePlayingClipId(null);
     setIsZipping(true);
     setZipProgress(10);
 

@@ -1263,16 +1263,16 @@ export async function renderClipBlob(
 
     const targetDuration = Math.max(0.5, endTime - startTime);
 
-    // Create offscreen video element inside viewport (1x1 transparent) so iOS Safari does not throttle frame decoding
+    // Create offscreen video element inside viewport (2x2 semi-transparent, non-negative z-index) so Safari/WebKit does not throttle frame decoding
     const video = document.createElement('video');
     video.style.position = 'fixed';
     video.style.left = '0px';
     video.style.top = '0px';
-    video.style.width = '1px';
-    video.style.height = '1px';
-    video.style.opacity = '0.001';
+    video.style.width = '2px';
+    video.style.height = '2px';
+    video.style.opacity = '0.01';
     video.style.pointerEvents = 'none';
-    video.style.zIndex = '-1';
+    video.style.zIndex = '0';
     document.body.appendChild(video);
 
     const isSameOrigin = videoUrl.startsWith('/') || (typeof window !== 'undefined' && videoUrl.startsWith(window.location.origin));
@@ -1290,24 +1290,53 @@ export async function renderClipBlob(
     video.defaultMuted = false;
     video.volume = 1.0;
 
-    // Use memory-efficient 720p maximum in browser mode to prevent freezing & memory spikes
+    // Respect requested export quality (capped at 720p in browser mode to prevent encoder CPU bottleneck & memory spikes)
     let targetW = 720;
     let targetH = 1280;
-    if (aspectRatio === '9:16') {
-      targetW = 720;
-      targetH = 1280;
-    } else if (aspectRatio === '1:1') {
-      targetW = 720;
-      targetH = 720;
+    let videoBitsPerSecond = 3200000;
+    if (quality === '360p') {
+      videoBitsPerSecond = 1400000;
+      if (aspectRatio === '9:16') {
+        targetW = 360;
+        targetH = 640;
+      } else if (aspectRatio === '1:1') {
+        targetW = 360;
+        targetH = 360;
+      } else {
+        targetW = 640;
+        targetH = 360;
+      }
+    } else if (quality === '480p') {
+      videoBitsPerSecond = 2200000;
+      if (aspectRatio === '9:16') {
+        targetW = 480;
+        targetH = 854;
+      } else if (aspectRatio === '1:1') {
+        targetW = 480;
+        targetH = 480;
+      } else {
+        targetW = 854;
+        targetH = 480;
+      }
     } else {
-      targetW = 1280;
-      targetH = 720;
+      videoBitsPerSecond = 3200000;
+      if (aspectRatio === '9:16') {
+        targetW = 720;
+        targetH = 1280;
+      } else if (aspectRatio === '1:1') {
+        targetW = 720;
+        targetH = 720;
+      } else {
+        targetW = 1280;
+        targetH = 720;
+      }
     }
 
     const canvas = document.createElement('canvas');
     canvas.width = targetW;
     canvas.height = targetH;
-    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    // Synchronized 2D context prevents captureStream from sampling torn/skipped frames
+    const ctx = canvas.getContext('2d', { alpha: false });
 
     // Lightweight blur helper canvas for fast backdrop rendering
     const blurCanvas = document.createElement('canvas');
@@ -1404,16 +1433,40 @@ export async function renderClipBlob(
         }, 4000);
       });
 
-      // Step 2: Prepare canvas stream (30fps)
+      // Step 2: Prepare canvas stream.
+      // On Chromium/Firefox, captureStream(0) + track.requestFrame() locks captured frames 1:1 to decoded video frames without timer-phase judder.
+      // On iOS/Safari WebKit, captureStream(30) remains safest due to WebKit MediaRecorder quirks with manual frame mode.
       if (typeof (canvas as any).captureStream !== 'function') {
         throw new Error('Peramban Anda tidak mendukung canvas.captureStream untuk ekspor video lokal.');
       }
-      const stream: MediaStream = (canvas as any).captureStream(30);
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+      const isWebKitBrowser =
+        /iPad|iPhone|iPod/i.test(ua) ||
+        (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
+        (/Safari/i.test(ua) && !/Chrome|Chromium|Android|Edg|OPR/i.test(ua));
+
+      let stream: MediaStream = !isWebKitBrowser
+        ? (canvas as any).captureStream(0)
+        : (canvas as any).captureStream(30);
+      let canvasVideoTrack: any = stream.getVideoTracks()[0] || null;
+      let useManualRequestFrame = !isWebKitBrowser && !!canvasVideoTrack && typeof canvasVideoTrack.requestFrame === 'function';
+
+      if (!isWebKitBrowser && !useManualRequestFrame) {
+        try {
+          stream.getTracks().forEach((t) => t.stop());
+        } catch {}
+        stream = (canvas as any).captureStream(30);
+        canvasVideoTrack = stream.getVideoTracks()[0] || null;
+        useManualRequestFrame = false;
+      }
 
       // Step 3: Audio capture via Web Audio (Routing into destination stream ONLY - NOT physical speakers!)
+      // Includes a silent 0-gain keepalive oscillator so MediaRecorder muxers never stall when video audio pauses or is muted.
       let audioCtx: AudioContext | null = null;
       let audioSourceNode: MediaElementAudioSourceNode | null = null;
       let audioDestNode: MediaStreamAudioDestinationNode | null = null;
+      let keepaliveOsc: OscillatorNode | null = null;
+      let keepaliveGain: GainNode | null = null;
 
       try {
         const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
@@ -1426,6 +1479,15 @@ export async function renderClipBlob(
           audioDestNode = audioCtx.createMediaStreamDestination();
           // Connect to destNode ONLY. Never connect to audioCtx.destination!
           audioSourceNode.connect(audioDestNode);
+
+          // Silent continuous audio clock keepalive prevents muxer stalls on mute/no-audio videos
+          keepaliveOsc = audioCtx.createOscillator();
+          keepaliveGain = audioCtx.createGain();
+          keepaliveGain.gain.value = 0;
+          keepaliveOsc.connect(keepaliveGain);
+          keepaliveGain.connect(audioDestNode);
+          keepaliveOsc.start();
+
           audioDestNode.stream.getAudioTracks().forEach((track) => {
             stream.addTrack(track);
           });
@@ -1441,6 +1503,14 @@ export async function renderClipBlob(
       }
 
       const releaseResources = () => {
+        try {
+          keepaliveOsc?.stop();
+        } catch {}
+        try {
+          keepaliveOsc?.disconnect();
+          keepaliveGain?.disconnect();
+          audioSourceNode?.disconnect();
+        } catch {}
         try {
           stream.getTracks().forEach((t) => {
             try {
@@ -1468,15 +1538,16 @@ export async function renderClipBlob(
         }
       };
 
-      // Step 4: Determine best supported MIME type (never force unsupported WebM on Safari/iOS!)
+      // Step 4: Determine best supported MIME type (hardware H.264/VP8 prioritized over heavy software VP9)
       let mimeType = '';
       let chosenExt: 'mp4' | 'webm' = 'mp4';
       const candidateTypes: { mime: string; ext: 'mp4' | 'webm' }[] = [
         { mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4' },
         { mime: 'video/mp4;codecs=avc1,mp4a.40.2', ext: 'mp4' },
         { mime: 'video/mp4', ext: 'mp4' },
-        { mime: 'video/webm;codecs=vp9,opus', ext: 'webm' },
+        { mime: 'video/webm;codecs=h264,opus', ext: 'webm' },
         { mime: 'video/webm;codecs=vp8,opus', ext: 'webm' },
+        { mime: 'video/webm;codecs=vp9,opus', ext: 'webm' },
         { mime: 'video/webm', ext: 'webm' },
       ];
       for (const cand of candidateTypes) {
@@ -1494,8 +1565,8 @@ export async function renderClipBlob(
         recorder = new MediaRecorder(
           stream,
           mimeType
-            ? { mimeType, videoBitsPerSecond: 3500000, audioBitsPerSecond: 192000 }
-            : { videoBitsPerSecond: 3500000, audioBitsPerSecond: 192000 }
+            ? { mimeType, videoBitsPerSecond, audioBitsPerSecond: 192000 }
+            : { videoBitsPerSecond, audioBitsPerSecond: 192000 }
         );
       } catch {
         recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
@@ -1548,15 +1619,96 @@ export async function renderClipBlob(
         }
       }
 
-      recorder.start(1000);
-
       let isDone = false;
       let frameCounter = 0;
       let lastReportedProgress = -1;
       let lastReportedTime = 0;
+      let lastDrawnAtMs = 0;
       let rvfcId: number | null = null;
       let rafId: number | null = null;
       let failsafeTimeoutId: any = null;
+
+      // Helper to paint the current decoded video frame to canvas
+      const drawCanvasFrame = () => {
+        frameCounter++;
+        const vw = video.videoWidth || 1280;
+        const vh = video.videoHeight || 720;
+        const currentEffectiveCropX = Math.max(0, Math.min(100, Number(cropPositionX ?? 50)));
+
+        if (aspectRatio === '9:16') {
+          if (verticalStyle === 'blur-background') {
+            if (blurCtx && (frameCounter === 1 || frameCounter % 3 === 0)) {
+              blurCtx.drawImage(video, 0, 0, blurCanvas.width, blurCanvas.height);
+            }
+            if (blurCtx) {
+              ctx.drawImage(blurCanvas, 0, 0, targetW, targetH);
+            }
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.40)';
+            ctx.fillRect(0, 0, targetW, targetH);
+
+            const fitScale = targetW / vw;
+            const fgH = vh * fitScale;
+            const fgY = (targetH - fgH) / 2;
+            ctx.drawImage(video, 0, fgY, targetW, fgH);
+          } else if (verticalStyle === 'letterbox') {
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, targetW, targetH);
+
+            const fitScale = targetW / vw;
+            const fgH = vh * fitScale;
+            const fgY = (targetH - fgH) / 2;
+            ctx.drawImage(video, 0, fgY, targetW, fgH);
+          } else {
+            // Direct automatic 9:16 vertical crop with manual frame shift (cropPositionX)
+            const scale = Math.max(targetW / vw, targetH / vh);
+            const fgW = vw * scale;
+            const fgH = vh * scale;
+
+            // Shift frame horizontally according to user positioning:
+            // 0% = Left subject aligned, 50% = Center subject, 100% = Right subject aligned
+            const panRatio = currentEffectiveCropX / 100;
+            const fgX = (targetW - fgW) * panRatio;
+            const fgY = (targetH - fgH) / 2;
+
+            ctx.drawImage(video, 0, 0, vw, vh, fgX, fgY, fgW, fgH);
+          }
+        } else if (aspectRatio === '1:1') {
+          const minDim = Math.min(vw, vh);
+          const maxCropX = Math.max(0, vw - minDim);
+          const ratio = currentEffectiveCropX / 100;
+          const cropX = maxCropX * ratio;
+          const cropY = (vh - minDim) / 2;
+          ctx.drawImage(video, cropX, cropY, minDim, minDim, 0, 0, targetW, targetH);
+        } else {
+          ctx.drawImage(video, 0, 0, targetW, targetH);
+        }
+
+        // Blit pre-cached watermark badge and/or image overlay
+        if (wmInfo) {
+          ctx.drawImage(wmInfo.canvas, wmInfo.x, wmInfo.y);
+        }
+        if (wmImgEl && wmImgRect) {
+          ctx.save();
+          ctx.globalAlpha = wmImgRect.opacity;
+          ctx.drawImage(wmImgEl, wmImgRect.x, wmImgRect.y, wmImgRect.width, wmImgRect.height);
+          ctx.restore();
+        }
+
+        if (useManualRequestFrame) {
+          try {
+            canvasVideoTrack.requestFrame();
+          } catch {}
+        }
+      };
+
+      // Paint initial frame before starting MediaRecorder so clips never start on black/stale frames
+      if (video.readyState >= 2) {
+        drawCanvasFrame();
+        lastDrawnAtMs = performance.now();
+      }
+
+      // Start without periodic 1s chunk flushes to avoid main-thread muxer hitches
+      recorder.start();
 
       const finishRecording = () => {
         if (isDone) return;
@@ -1646,7 +1798,6 @@ export async function renderClipBlob(
         const elapsed = Math.max(0, curTime - startTime);
         const progress = Math.min(99, Math.round((elapsed / targetDuration) * 100));
 
-        // Throttle progress callback to avoid freezing the browser main thread
         const now = performance.now();
         if (progress !== lastReportedProgress && now - lastReportedTime > 250) {
           lastReportedProgress = progress;
@@ -1654,68 +1805,11 @@ export async function renderClipBlob(
           onProgress?.(progress);
         }
 
-        frameCounter++;
-        const vw = video.videoWidth || 1280;
-        const vh = video.videoHeight || 720;
-        const currentEffectiveCropX = Math.max(0, Math.min(100, Number(cropPositionX ?? 50)));
-
-        if (aspectRatio === '9:16') {
-          if (verticalStyle === 'blur-background') {
-            if (blurCtx && frameCounter % 3 === 0) {
-              blurCtx.drawImage(video, 0, 0, blurCanvas.width, blurCanvas.height);
-            }
-            if (blurCtx) {
-              ctx.drawImage(blurCanvas, 0, 0, targetW, targetH);
-            }
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.40)';
-            ctx.fillRect(0, 0, targetW, targetH);
-
-            const fitScale = targetW / vw;
-            const fgH = vh * fitScale;
-            const fgY = (targetH - fgH) / 2;
-            ctx.drawImage(video, 0, fgY, targetW, fgH);
-          } else if (verticalStyle === 'letterbox') {
-            ctx.fillStyle = '#000000';
-            ctx.fillRect(0, 0, targetW, targetH);
-
-            const fitScale = targetW / vw;
-            const fgH = vh * fitScale;
-            const fgY = (targetH - fgH) / 2;
-            ctx.drawImage(video, 0, fgY, targetW, fgH);
-          } else {
-            // Direct automatic 9:16 vertical crop with manual frame shift (cropPositionX)
-            const scale = Math.max(targetW / vw, targetH / vh);
-            const fgW = vw * scale;
-            const fgH = vh * scale;
-
-            // Shift frame horizontally according to user positioning:
-            // 0% = Left subject aligned, 50% = Center subject, 100% = Right subject aligned
-            const panRatio = currentEffectiveCropX / 100;
-            const fgX = (targetW - fgW) * panRatio;
-            const fgY = (targetH - fgH) / 2;
-
-            ctx.drawImage(video, 0, 0, vw, vh, fgX, fgY, fgW, fgH);
-          }
-        } else if (aspectRatio === '1:1') {
-          const minDim = Math.min(vw, vh);
-          const maxCropX = Math.max(0, vw - minDim);
-          const ratio = currentEffectiveCropX / 100;
-          const cropX = maxCropX * ratio;
-          const cropY = (vh - minDim) / 2;
-          ctx.drawImage(video, cropX, cropY, minDim, minDim, 0, 0, targetW, targetH);
-        } else {
-          ctx.drawImage(video, 0, 0, targetW, targetH);
-        }
-
-        // Blit pre-cached watermark badge and/or image overlay
-        if (wmInfo) {
-          ctx.drawImage(wmInfo.canvas, wmInfo.x, wmInfo.y);
-        }
-        if (wmImgEl && wmImgRect) {
-          ctx.save();
-          ctx.globalAlpha = wmImgRect.opacity;
-          ctx.drawImage(wmImgEl, wmImgRect.x, wmImgRect.y, wmImgRect.width, wmImgRect.height);
-          ctx.restore();
+        // Smoothly cap >35fps sources (e.g. 60fps -> exact 30fps every-other-frame) without beat judder
+        const shouldDrawFrame = lastDrawnAtMs === 0 || now - lastDrawnAtMs >= 28;
+        if (shouldDrawFrame && video.readyState >= 2) {
+          lastDrawnAtMs = now;
+          drawCanvasFrame();
         }
 
         // Check if reached clip end time (or video ended)
@@ -1740,7 +1834,8 @@ export async function renderClipBlob(
           if (isDone) return;
           rafId = requestAnimationFrame(onRaf);
           const cur = (video as HTMLVideoElement).currentTime;
-          if (cur !== lastTime) {
+          const now = performance.now();
+          if (cur !== lastTime || (now - lastDrawnAtMs >= 33 && !video.paused)) {
             lastTime = cur;
             renderCurrentFrame(cur);
           }

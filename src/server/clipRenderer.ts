@@ -79,15 +79,9 @@ function getBaseEncoderArgs(outputPath: string): string[] {
     '-crf',
     '22',
     '-g',
-    '30',
-    '-keyint_min',
-    '15',
-    '-sc_threshold',
-    '0',
-    '-r',
-    '30',
+    '60',
     '-vsync',
-    'cfr',
+    'vfr',
     '-pix_fmt',
     'yuv420p',
     '-profile:v',
@@ -107,7 +101,7 @@ function getBaseEncoderArgs(outputPath: string): string[] {
     '-ac',
     '2',
     '-af',
-    'aresample=async=1000',
+    'aresample=async=1:first_pts=0',
     '-max_muxing_queue_size',
     '1024',
     outputPath,
@@ -735,9 +729,7 @@ export async function handleRenderLocalClip(
     ffmpegArgs.push(
       '-t',
       String(safeDuration),
-      '-sn',
-      '-avoid_negative_ts',
-      'make_zero'
+      '-sn'
     );
 
     appendVideoFilterArgs(ffmpegArgs, options, targetW, targetH, wmImagePath, finalClipPath);
