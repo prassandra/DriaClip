@@ -37,7 +37,9 @@ import {
   createDownloadableClipBlob, 
   renderClipBlob,
   downloadServerRenderedClip,
-  downloadServerRenderedLocalClip
+  downloadServerRenderedLocalClip,
+  checkServerRenderApiAvailable,
+  isApiUnavailableError
 } from './services/videoClipper';
 import { Language, FontSize, ThemeMode, TRANSLATIONS } from './i18n/translations';
 
@@ -110,6 +112,11 @@ export default function App() {
   const [previewClip, setPreviewClip] = useState<GeneratedClip | null>(null);
   const [fineTuneClip, setFineTuneClip] = useState<GeneratedClip | null>(null);
   const [legalPageView, setLegalPageView] = useState<PageView>('none');
+
+  // Probe whether Node/FFmpeg render API exists (vs static CDN hosting returning 405/404)
+  useEffect(() => {
+    checkServerRenderApiAvailable().catch(() => {});
+  }, []);
 
   // Sync font size with document root and body: 14px, 16px, 18px
   useEffect(() => {
@@ -492,12 +499,16 @@ export default function App() {
         downloadClipAsMp4(clip, undefined, 'mp4');
         return;
       } catch (err: any) {
-        console.error('Server render error:', err);
-        throw err;
+        if (isApiUnavailableError(err) && !currentSource?.youtubeId && currentSource?.url) {
+          console.warn('Server render endpoint unavailable, falling back to browser clip renderer:', err);
+        } else {
+          console.error('Server render error:', err);
+          throw err;
+        }
       }
     }
     if (currentSource?.url) {
-      // Use fast server FFmpeg rendering for any file size (cached chunked upload for > 2MB)
+      // Use fast server FFmpeg rendering for any file size when backend is available
       if (currentSource.file) {
         try {
           const serverLocalResult = await downloadServerRenderedLocalClip(clip, currentSource.file, onProgress);
@@ -507,15 +518,10 @@ export default function App() {
           downloadClipAsMp4(clip, undefined, 'mp4');
           return;
         } catch (serverLocalErr: any) {
-          const msg = String(serverLocalErr?.message || '');
-          const isEndpointUnavailable =
-            msg.includes('Failed to fetch') ||
-            msg.includes('NetworkError') ||
-            msg.includes('HTTP 404');
-          if (!isEndpointUnavailable || clip.duration > 90) {
+          if (!isApiUnavailableError(serverLocalErr)) {
             throw serverLocalErr;
           }
-          console.warn('Server local render notice, falling back to browser canvas slice:', serverLocalErr);
+          console.warn('Server local render unavailable (static host), using browser canvas slice:', serverLocalErr);
         }
       }
 

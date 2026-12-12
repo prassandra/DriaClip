@@ -1256,17 +1256,23 @@ export async function renderClipBlob(
       return;
     }
 
+    if (typeof MediaRecorder === 'undefined') {
+      reject(new Error('Peramban Anda belum mendukung MediaRecorder untuk memotong video secara lokal.'));
+      return;
+    }
+
     const targetDuration = Math.max(0.5, endTime - startTime);
 
-    // Create offscreen video element attached to DOM
+    // Create offscreen video element inside viewport (1x1 transparent) so iOS Safari does not throttle frame decoding
     const video = document.createElement('video');
     video.style.position = 'fixed';
-    video.style.left = '-9999px';
-    video.style.top = '-9999px';
-    video.style.width = '320px';
-    video.style.height = '180px';
-    video.style.opacity = '0.01';
+    video.style.left = '0px';
+    video.style.top = '0px';
+    video.style.width = '1px';
+    video.style.height = '1px';
+    video.style.opacity = '0.001';
     video.style.pointerEvents = 'none';
+    video.style.zIndex = '-1';
     document.body.appendChild(video);
 
     const isSameOrigin = videoUrl.startsWith('/') || (typeof window !== 'undefined' && videoUrl.startsWith(window.location.origin));
@@ -1399,7 +1405,10 @@ export async function renderClipBlob(
       });
 
       // Step 2: Prepare canvas stream (30fps)
-      const stream = canvas.captureStream(30);
+      if (typeof (canvas as any).captureStream !== 'function') {
+        throw new Error('Peramban Anda tidak mendukung canvas.captureStream untuk ekspor video lokal.');
+      }
+      const stream: MediaStream = (canvas as any).captureStream(30);
 
       // Step 3: Audio capture via Web Audio (Routing into destination stream ONLY - NOT physical speakers!)
       let audioCtx: AudioContext | null = null;
@@ -1431,38 +1440,74 @@ export async function renderClipBlob(
         } catch {}
       }
 
-      // Step 4: Determine best supported MIME type
-      let mimeType = 'video/webm;codecs=vp9,opus';
-      let chosenExt: 'mp4' | 'webm' = 'webm';
-      if (typeof MediaRecorder !== 'undefined') {
-        if (MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.42E01E,mp4a.40.2')) {
-          mimeType = 'video/mp4;codecs=avc1.42E01E,mp4a.40.2';
-          chosenExt = 'mp4';
-        } else if (MediaRecorder.isTypeSupported('video/mp4;codecs=avc1,mp4a.40.2')) {
-          mimeType = 'video/mp4;codecs=avc1,mp4a.40.2';
-          chosenExt = 'mp4';
-        } else if (MediaRecorder.isTypeSupported('video/mp4')) {
-          mimeType = 'video/mp4';
-          chosenExt = 'mp4';
-        } else if (MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')) {
-          mimeType = 'video/webm;codecs=vp9,opus';
-          chosenExt = 'webm';
-        } else if (MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')) {
-          mimeType = 'video/webm;codecs=vp8,opus';
-          chosenExt = 'webm';
-        } else if (MediaRecorder.isTypeSupported('video/webm')) {
-          mimeType = 'video/webm';
-          chosenExt = 'webm';
+      const releaseResources = () => {
+        try {
+          stream.getTracks().forEach((t) => {
+            try {
+              t.stop();
+            } catch {}
+          });
+        } catch {}
+        try {
+          audioDestNode?.stream.getTracks().forEach((t) => {
+            try {
+              t.stop();
+            } catch {}
+          });
+        } catch {}
+        try {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+          if (video.parentNode) {
+            video.parentNode.removeChild(video);
+          }
+        } catch {}
+        if (audioCtx && audioCtx.state !== 'closed') {
+          audioCtx.close().catch(() => {});
         }
+      };
+
+      // Step 4: Determine best supported MIME type (never force unsupported WebM on Safari/iOS!)
+      let mimeType = '';
+      let chosenExt: 'mp4' | 'webm' = 'mp4';
+      const candidateTypes: { mime: string; ext: 'mp4' | 'webm' }[] = [
+        { mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4' },
+        { mime: 'video/mp4;codecs=avc1,mp4a.40.2', ext: 'mp4' },
+        { mime: 'video/mp4', ext: 'mp4' },
+        { mime: 'video/webm;codecs=vp9,opus', ext: 'webm' },
+        { mime: 'video/webm;codecs=vp8,opus', ext: 'webm' },
+        { mime: 'video/webm', ext: 'webm' },
+      ];
+      for (const cand of candidateTypes) {
+        try {
+          if (MediaRecorder.isTypeSupported(cand.mime)) {
+            mimeType = cand.mime;
+            chosenExt = cand.ext;
+            break;
+          }
+        } catch {}
       }
 
-      // Constrain bitrate to 3.5 Mbps with 192k audio for fluid playback without CPU starvation
-      const recorder = new MediaRecorder(
-        stream,
-        mimeType
-          ? { mimeType, videoBitsPerSecond: 3500000, audioBitsPerSecond: 192000 }
-          : { videoBitsPerSecond: 3500000, audioBitsPerSecond: 192000 }
-      );
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(
+          stream,
+          mimeType
+            ? { mimeType, videoBitsPerSecond: 3500000, audioBitsPerSecond: 192000 }
+            : { videoBitsPerSecond: 3500000, audioBitsPerSecond: 192000 }
+        );
+      } catch {
+        recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      }
+
+      const actualMime = (recorder.mimeType || mimeType || '').toLowerCase();
+      if (actualMime.includes('webm')) {
+        chosenExt = 'webm';
+      } else if (actualMime.includes('mp4')) {
+        chosenExt = 'mp4';
+      }
+
       const chunks: Blob[] = [];
 
       recorder.ondataavailable = (e) => {
@@ -1471,15 +1516,19 @@ export async function renderClipBlob(
         }
       };
 
-      // Step 5: Seek to startTime
+      // Step 5: Seek to startTime (up to 4s for long 20+ min videos)
       video.currentTime = startTime;
       await new Promise<void>((res) => {
-        const onSeeked = () => {
-          video.removeEventListener('seeked', onSeeked);
+        let done = false;
+        const finishSeek = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(seekTimer);
+          video.removeEventListener('seeked', finishSeek);
           res();
         };
-        video.addEventListener('seeked', onSeeked);
-        setTimeout(res, 800);
+        const seekTimer = setTimeout(finishSeek, 4000);
+        video.addEventListener('seeked', finishSeek, { once: true });
       });
 
       // Step 6: Start playback safely with unmuted stream (fallback to muted if browser autoplay blocks)
@@ -1499,7 +1548,7 @@ export async function renderClipBlob(
         }
       }
 
-      recorder.start(100);
+      recorder.start(1000);
 
       let isDone = false;
       let frameCounter = 0;
@@ -1530,26 +1579,40 @@ export async function renderClipBlob(
         }
       };
 
+      recorder.onerror = (ev: any) => {
+        if (!isDone) {
+          isDone = true;
+          if (failsafeTimeoutId) clearTimeout(failsafeTimeoutId);
+          if (rafId !== null) cancelAnimationFrame(rafId);
+          releaseResources();
+          reject(new Error(ev?.error?.message || 'Gagal merekam klip video di peramban.'));
+        }
+      };
+
       recorder.onstop = async () => {
-        let finalBlob = new Blob(chunks, { type: mimeType });
+        const blobType = actualMime || mimeType || (chosenExt === 'mp4' ? 'video/mp4' : 'video/webm');
+        let finalBlob = new Blob(chunks, { type: blobType });
         let finalExt: 'mp4' | 'webm' = chosenExt;
 
-        // Remux browser-recorded stream to a seekable faststart MP4 via server FFmpeg if reachable
+        // Remux browser-recorded stream to a seekable faststart MP4 via server FFmpeg only if backend API is available
         if (finalBlob.size > 0 && finalBlob.size <= 25 * 1024 * 1024) {
-          try {
-            const remuxRes = await fetch('/api/remux-mp4', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/octet-stream' },
-              body: finalBlob,
-            });
-            if (remuxRes.ok) {
-              const remuxedBlob = await remuxRes.blob();
-              if (remuxedBlob.size > 1000) {
-                finalBlob = remuxedBlob;
-                finalExt = 'mp4';
+          const canRemuxOnServer = await checkServerRenderApiAvailable();
+          if (canRemuxOnServer) {
+            try {
+              const remuxRes = await fetch('/api/remux-mp4', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/octet-stream' },
+                body: finalBlob,
+              });
+              if (remuxRes.ok) {
+                const remuxedBlob = await remuxRes.blob();
+                if (remuxedBlob.size > 1000) {
+                  finalBlob = remuxedBlob;
+                  finalExt = 'mp4';
+                }
               }
-            }
-          } catch {}
+            } catch {}
+          }
         }
 
         if (finalExt === 'webm' || finalBlob.type.includes('webm')) {
@@ -1559,16 +1622,15 @@ export async function renderClipBlob(
             console.warn('fixWebmDuration error:', e);
           }
         }
+
+        releaseResources();
+
+        if (finalBlob.size === 0) {
+          reject(new Error('Hasil pemotongan video kosong. Coba putar video di timeline terlebih dahulu lalu unduh lagi.'));
+          return;
+        }
+
         const blobUrl = URL.createObjectURL(finalBlob);
-
-        // Cleanup DOM and audio context
-        if (video.parentNode) {
-          video.parentNode.removeChild(video);
-        }
-        if (audioCtx && audioCtx.state !== 'closed') {
-          audioCtx.close().catch(() => {});
-        }
-
         resolve({ blob: finalBlob, url: blobUrl, size: finalBlob.size, extension: finalExt });
       };
 
@@ -1689,9 +1751,14 @@ export async function renderClipBlob(
       // Failsafe max timeout
       failsafeTimeoutId = setTimeout(() => {
         finishRecording();
-      }, (targetDuration + 3.0) * 1000);
+      }, (targetDuration + 10.0) * 1000);
 
     } catch (err) {
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      } catch {}
       if (video.parentNode) video.parentNode.removeChild(video);
       reject(err);
     }
@@ -1745,6 +1812,53 @@ export function calculateEstimatedFileSize(durationSeconds: number, quality: Exp
   return bytes;
 }
 
+let serverApiAvailability: 'unknown' | 'available' | 'unavailable' = 'unknown';
+let serverApiProbePromise: Promise<boolean> | null = null;
+
+export async function checkServerRenderApiAvailable(): Promise<boolean> {
+  if (serverApiAvailability === 'available') return true;
+  if (serverApiAvailability === 'unavailable') return false;
+  if (serverApiProbePromise) return serverApiProbePromise;
+
+  serverApiProbePromise = (async () => {
+    try {
+      const res = await fetch('/api/health', { method: 'GET' });
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && ct.includes('application/json')) {
+        const data = await res.json().catch(() => null);
+        if (data && data.ok === true) {
+          serverApiAvailability = 'available';
+          return true;
+        }
+      }
+    } catch {}
+    serverApiAvailability = 'unavailable';
+    return false;
+  })();
+
+  return serverApiProbePromise;
+}
+
+export function isApiUnavailableError(err: any): boolean {
+  if (!err) return false;
+  if (err.isApiUnavailable === true) return true;
+  const msg = String(err?.message || '');
+  return (
+    msg.includes('Failed to fetch') ||
+    msg.includes('NetworkError') ||
+    msg.includes('HTTP 404') ||
+    msg.includes('HTTP 405') ||
+    msg.includes('HTTP 501') ||
+    msg.includes('405 Method Not Allowed')
+  );
+}
+
+function createApiUnavailableError(message: string): Error {
+  const err = new Error(message);
+  (err as any).isApiUnavailable = true;
+  return err;
+}
+
 /**
  * Downloads a genuine MP4 clip rendered server-side via yt-dlp + ffmpeg
  */
@@ -1753,6 +1867,10 @@ export async function downloadServerRenderedClip(
   videoUrl: string,
   youtubeId?: string
 ): Promise<{ blob: Blob; url: string }> {
+  if (serverApiAvailability === 'unavailable') {
+    throw createApiUnavailableError('Server API tidak tersedia pada hosting statis');
+  }
+
   const res = await fetch('/api/render-clip', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1780,8 +1898,12 @@ export async function downloadServerRenderedClip(
   });
 
   if (!res.ok) {
+    if (res.status === 404 || res.status === 405 || res.status === 501) {
+      serverApiAvailability = 'unavailable';
+      throw createApiUnavailableError(`Server render endpoint unavailable (HTTP ${res.status})`);
+    }
     const err = await res.json().catch(() => ({}));
-    const message = err.details || err.error || 'Gagal memproses klip video asli';
+    const message = err.details || err.error || `Gagal memproses klip video asli (HTTP ${res.status})`;
     const errorObj = new Error(message);
     if (err.code) {
       (errorObj as any).code = err.code;
@@ -1801,6 +1923,10 @@ async function uploadSourceChunksOnce(
   blobOrFile: Blob | File,
   onProgress?: (percent: number) => void
 ): Promise<string> {
+  if (serverApiAvailability === 'unavailable') {
+    throw createApiUnavailableError('Server upload API tidak tersedia pada hosting statis');
+  }
+
   const existing = uploadedSourceIdCache.get(blobOrFile);
   if (existing) {
     onProgress?.(55);
@@ -1835,12 +1961,20 @@ async function uploadSourceChunksOnce(
           });
 
           if (!chunkRes.ok) {
+            if (chunkRes.status === 404 || chunkRes.status === 405 || chunkRes.status === 501) {
+              serverApiAvailability = 'unavailable';
+              throw createApiUnavailableError(`Endpoint upload server tidak tersedia (HTTP ${chunkRes.status})`);
+            }
             const errBody = await chunkRes.json().catch(() => ({}));
             throw new Error(errBody.error || `HTTP ${chunkRes.status}`);
           }
+          serverApiAvailability = 'available';
           uploadedChunk = true;
           break;
-        } catch (err) {
+        } catch (err: any) {
+          if (err?.isApiUnavailable) {
+            throw err;
+          }
           lastChunkErr = err;
           if (attempt < 2) {
             await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
@@ -1880,6 +2014,10 @@ export async function downloadServerRenderedLocalClip(
   blobOrFile: Blob | File,
   onProgress?: (percent: number) => void
 ): Promise<{ blob?: Blob; url: string }> {
+  if (serverApiAvailability === 'unavailable') {
+    throw createApiUnavailableError('Server API tidak tersedia pada hosting statis');
+  }
+
   const hasCustomImagePayload =
     clip.watermark !== false &&
     (clip.watermarkMode === 'image' || clip.watermarkMode === 'both') &&
@@ -1919,6 +2057,11 @@ export async function downloadServerRenderedLocalClip(
         body: JSON.stringify(payload),
       });
 
+      if (jobRes.status === 405 || jobRes.status === 501) {
+        serverApiAvailability = 'unavailable';
+        throw createApiUnavailableError(`Server render endpoint unavailable (HTTP ${jobRes.status})`);
+      }
+
       if (jobRes.status === 404) {
         const errBody = await jobRes.json().catch(() => ({}));
         // If uploadId expired on server, re-upload once
@@ -1933,6 +2076,10 @@ export async function downloadServerRenderedLocalClip(
           body: JSON.stringify(payload),
         });
         if (!syncRes.ok) {
+          if (syncRes.status === 404 || syncRes.status === 405 || syncRes.status === 501) {
+            serverApiAvailability = 'unavailable';
+            throw createApiUnavailableError(`Server render endpoint unavailable (HTTP ${syncRes.status})`);
+          }
           const err = await syncRes.json().catch(() => ({}));
           throw new Error(err.details || err.error || 'Gagal memproses klip video besar');
         }
@@ -2014,10 +2161,15 @@ export async function downloadServerRenderedLocalClip(
     });
 
     if (!res.ok) {
+      if (res.status === 404 || res.status === 405 || res.status === 501) {
+        serverApiAvailability = 'unavailable';
+        throw createApiUnavailableError(`Endpoint render server tidak tersedia (HTTP ${res.status})`);
+      }
       const err = await res.json().catch(() => ({}));
       throw new Error(err.details || err.error || 'Gagal memproses klip video lokal');
     }
 
+    serverApiAvailability = 'available';
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     onProgress?.(100);

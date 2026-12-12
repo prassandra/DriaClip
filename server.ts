@@ -68,6 +68,10 @@ setInterval(() => {
   }
 }, 10 * 60 * 1000).unref();
 
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, engine: 'driaclip-server' });
+});
+
 /**
  * High-performance backend route for genuine MP4 clipping and aspect ratio transformation
  * Powered by yt-dlp + ffmpeg

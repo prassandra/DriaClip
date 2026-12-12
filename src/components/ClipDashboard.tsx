@@ -34,7 +34,8 @@ import {
   createDownloadableClipBlob, 
   calculateClipThumbnailTime,
   downloadServerRenderedClip,
-  downloadServerRenderedLocalClip 
+  downloadServerRenderedLocalClip,
+  isApiUnavailableError
 } from '../services/videoClipper';
 import { GeneratedClip, VideoSourceMetadata } from '../types/driaclip';
 import { Language, TRANSLATIONS } from '../i18n/translations';
@@ -1081,17 +1082,20 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
         downloadClipAsMp4(clip, undefined, 'mp4');
         return true;
       } catch (err: any) {
-        if (err?.code === 'YOUTUBE_BOT_PROTECTION' || err?.message?.includes('YOUTUBE_BOT_PROTECTION')) {
-          setDownloadError(isId ? 'Pemrosesan cloud memerlukan verifikasi. Silakan unduh video di perangkat Anda lalu pilih berkas video.' : 'Verification required. Please choose a local video file.');
+        if (isApiUnavailableError(err) && !source?.youtubeId && source?.url) {
+          console.warn('Server render endpoint unavailable (static host), falling back to browser slice:', err);
         } else {
-          console.error('Server render error:', err);
-          setDownloadError(
-            err?.message || (isId ? 'Gagal memproses klip video dari server. Periksa koneksi atau coba durasi klip yang lebih pendek.' : 'Failed to process clip from server.')
-          );
+          if (err?.code === 'YOUTUBE_BOT_PROTECTION' || err?.message?.includes('YOUTUBE_BOT_PROTECTION')) {
+            setDownloadError(isId ? 'Pemrosesan cloud memerlukan verifikasi. Silakan unduh video di perangkat Anda lalu pilih berkas video.' : 'Verification required. Please choose a local video file.');
+          } else {
+            console.error('Server render error:', err);
+            setDownloadError(
+              err?.message || (isId ? 'Gagal memproses klip video dari server. Periksa koneksi atau coba durasi klip yang lebih pendek.' : 'Failed to process clip from server.')
+            );
+          }
+          setRenderingClip(null);
+          return false;
         }
-        return false;
-      } finally {
-        setRenderingClip(null);
       }
     }
 
@@ -1105,7 +1109,7 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
           duration: clip.duration,
         });
 
-        // Try high-speed server FFmpeg rendering first (supports local file & samples of any size via cached chunked upload)
+        // Try high-speed server FFmpeg rendering first when backend API is available
         if (source.file) {
           try {
             const serverLocalResult = await downloadServerRenderedLocalClip(
@@ -1120,15 +1124,10 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
             downloadClipAsMp4(clip, undefined, 'mp4');
             return true;
           } catch (serverLocalErr: any) {
-            const msg = String(serverLocalErr?.message || '');
-            const isEndpointUnavailable =
-              msg.includes('Failed to fetch') ||
-              msg.includes('NetworkError') ||
-              msg.includes('HTTP 404');
-            if (!isEndpointUnavailable || clip.duration > 90) {
+            if (!isApiUnavailableError(serverLocalErr)) {
               throw serverLocalErr;
             }
-            console.warn('Server local render notice, falling back to browser slice:', serverLocalErr);
+            console.warn('Server local render unavailable (static host), using browser slice:', serverLocalErr);
           }
         } else if (source.url && (source.url.startsWith('/samples/') || source.url.includes('/samples/'))) {
           try {
@@ -1241,21 +1240,38 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
         const spanPct = Math.max(1, Math.round(75 / clips.length));
 
         if (!c.videoBlobUrl) {
+          let renderedViaServer = false;
           if (source?.file) {
-            const rendered = await downloadServerRenderedLocalClip(
-              c,
-              source.file,
-              (pct) => {
-                setZipProgress(Math.min(92, basePct + Math.round((pct / 100) * spanPct)));
+            try {
+              const rendered = await downloadServerRenderedLocalClip(
+                c,
+                source.file,
+                (pct) => {
+                  setZipProgress(Math.min(92, basePct + Math.round((pct / 100) * spanPct)));
+                }
+              );
+              c.videoBlobUrl = rendered.url;
+              c.videoExtension = 'mp4';
+              renderedViaServer = true;
+            } catch (serverLocalErr: any) {
+              if (!isApiUnavailableError(serverLocalErr)) {
+                throw serverLocalErr;
               }
-            );
-            c.videoBlobUrl = rendered.url;
-            c.videoExtension = 'mp4';
+            }
           } else if (source?.youtubeId || (source?.url && !source.url.startsWith('blob:') && !source.url.startsWith('data:'))) {
-            const rendered = await downloadServerRenderedClip(c, source.url, source.youtubeId);
-            c.videoBlobUrl = rendered.url;
-            c.videoExtension = 'mp4';
-          } else if (source?.url && c.duration <= 90) {
+            try {
+              const rendered = await downloadServerRenderedClip(c, source.url, source.youtubeId);
+              c.videoBlobUrl = rendered.url;
+              c.videoExtension = 'mp4';
+              renderedViaServer = true;
+            } catch (serverErr: any) {
+              if (!isApiUnavailableError(serverErr) || source?.youtubeId) {
+                throw serverErr;
+              }
+            }
+          }
+
+          if (!renderedViaServer && source?.url && !source.youtubeId) {
             const rendered = await renderClipBlob(
               source.url,
               c.startTime,
