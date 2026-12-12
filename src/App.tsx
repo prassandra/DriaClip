@@ -31,6 +31,7 @@ import {
 import { generateHighlights } from './services/aiHighlights';
 import { 
   captureVideoThumbnail, 
+  captureVideoThumbnailsBatch,
   calculateClipThumbnailTime, 
   downloadClipAsMp4, 
   createDownloadableClipBlob, 
@@ -149,6 +150,29 @@ export default function App() {
     setMarkers((prev) => prev.filter((m) => m.id !== id));
   };
 
+  const revokeClipsBlobs = (clipsToRevoke: GeneratedClip[]) => {
+    for (const c of clipsToRevoke) {
+      if (c.videoBlobUrl && c.videoBlobUrl.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(c.videoBlobUrl);
+        } catch {}
+      }
+      if (c.thumbnailBlobUrl && c.thumbnailBlobUrl.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(c.thumbnailBlobUrl);
+        } catch {}
+      }
+    }
+  };
+
+  const revokeSourceBlob = (src: VideoSourceMetadata | null, keepUrl?: string) => {
+    if (src?.url && src.url.startsWith('blob:') && src.url !== keepUrl) {
+      try {
+        URL.revokeObjectURL(src.url);
+      } catch {}
+    }
+  };
+
   // Execution: Trigger the DriaClip Engine safely with selected resolution
   const handleRunEngine = async () => {
     if (!currentSource) return;
@@ -201,40 +225,37 @@ export default function App() {
 
       const newClips: GeneratedClip[] = [];
 
-      // Step 2: Render thumbnails and calculate bitrates for each clip matching selected resolution
+      // Step 2: Render thumbnails sequentially using ONE single <video preload="metadata"> decoder
+      // (Prevents creating 10+ simultaneous decoders that crash/refresh browser tabs on 20+ min videos)
+      const thumbRequests = proposedSegments.map((seg) => ({
+        timeSeconds: calculateClipThumbnailTime(seg.startTime, seg.endTime),
+        startTime: seg.startTime,
+        endTime: seg.endTime,
+        title: seg.title,
+      }));
+
+      const thumbnails = await captureVideoThumbnailsBatch(
+        currentSource.url,
+        thumbRequests,
+        config.aspectRatio,
+        config.verticalStyle,
+        currentSource.youtubeId,
+        50,
+        (completedCount, totalCount) => {
+          const clipProgressBase = 35 + Math.round((completedCount / Math.max(1, totalCount)) * 55);
+          setJob((prev) => ({
+            ...prev,
+            progress: clipProgressBase,
+            stageMessage: isId
+              ? `Memproses Klip #${completedCount} dari ${totalCount} (${config.exportQuality})...`
+              : `Processing Clip #${completedCount} of ${totalCount} (${config.exportQuality})...`,
+            completedClipsCount: completedCount,
+          }));
+        }
+      );
+
       for (let i = 0; i < proposedSegments.length; i++) {
         const seg = proposedSegments[i];
-        const clipProgressBase = 35 + Math.round(((i + 1) / proposedSegments.length) * 55);
-
-        setJob((prev) => ({
-          ...prev,
-          progress: clipProgressBase,
-          stageMessage: isId
-            ? `Memproses Klip #${i + 1} dari ${proposedSegments.length} (${config.exportQuality})...`
-            : `Processing Clip #${i + 1} of ${proposedSegments.length} (${config.exportQuality})...`,
-          completedClipsCount: i + 1,
-        }));
-
-        // Logika alur thumbnail: ambil gambar start awal durasi
-        // Clean center-crop locked at 50% (middle frame) with comfortable zoom-out
-        const effectiveStartCropX = 50;
-
-        const thumbnailSecond = calculateClipThumbnailTime(seg.startTime, seg.endTime);
-
-        const thumbnail = await captureVideoThumbnail(
-          currentSource.url,
-          thumbnailSecond,
-          config.aspectRatio,
-          config.verticalStyle,
-          currentSource.youtubeId,
-          i,
-          seg.startTime,
-          seg.endTime,
-          seg.title,
-          effectiveStartCropX,
-          config.zoomOutPercent ?? 20
-        );
-
         const durationSec = Math.max(1, seg.endTime - seg.startTime);
 
         const clipItem: GeneratedClip = {
@@ -261,7 +282,7 @@ export default function App() {
           watermarkPosition: config.watermarkPosition || 'safe-top-left',
           watermarkStyle: config.watermarkStyle || 'neon-glow',
           status: 'ready',
-          thumbnailBlobUrl: thumbnail,
+          thumbnailBlobUrl: thumbnails[i],
           score: seg.score,
           tags: seg.tags,
         };
@@ -270,6 +291,7 @@ export default function App() {
       }
 
       // Step 3: Complete job
+      revokeClipsBlobs(generatedClips);
       setGeneratedClips(newClips);
       setJob({
         id: '',
@@ -300,7 +322,7 @@ export default function App() {
         : (config.presetDuration || 60);
 
       const totalDur = currentSource.duration || 600;
-      const fallbackClips: GeneratedClip[] = [];
+      const fallbackRanges: { start: number; end: number; dur: number; isRemainder: boolean; idx: number }[] = [];
       let curStart = 0;
       let partIdx = 1;
 
@@ -309,51 +331,52 @@ export default function App() {
         const dur = curEnd - curStart;
         if (dur <= 0) break;
         const isRemainder = curEnd === totalDur && dur < targetLen;
-
-        const thumbSec = calculateClipThumbnailTime(curStart, curEnd);
-        const fallbackThumb = await captureVideoThumbnail(
-          currentSource.url,
-          thumbSec,
-          config.aspectRatio,
-          config.verticalStyle,
-          currentSource.youtubeId,
-          partIdx - 1,
-          curStart,
-          curEnd,
-          isRemainder ? `Klip ${partIdx} (Sisa ${dur}s)` : `Klip ${partIdx}`,
-          config.cropPositionX ?? 50
-        );
-
-        fallbackClips.push({
-          id: `clip-fallback-${partIdx}`,
-          sourceId: currentSource.id,
-          title: isRemainder ? `Klip ${partIdx} (Sisa ${dur}s)` : `Klip ${partIdx}`,
-          hookText: `"Momen penting yang wajib Anda tonton pada bagian ${partIdx}"`,
-          startTime: Math.round(curStart),
-          endTime: Math.round(curEnd),
-          duration: Math.round(dur),
-          aspectRatio: config.aspectRatio,
-          verticalStyle: config.verticalStyle,
-          cropPositionX: config.cropPositionX ?? 50,
-          exportQuality: config.exportQuality,
-          watermark: config.watermark !== false,
-          watermarkMode: config.watermarkMode || 'text',
-          watermarkText: config.watermarkText || 'DriaClip',
-          watermarkImageDataUrl: config.watermarkImageDataUrl,
-          watermarkImageScale: config.watermarkImageScale ?? 18,
-          watermarkImageOpacity: config.watermarkImageOpacity ?? 90,
-          watermarkPosition: config.watermarkPosition || 'safe-top-left',
-          watermarkStyle: config.watermarkStyle || 'neon-glow',
-          status: 'ready',
-          thumbnailBlobUrl: fallbackThumb,
-          score: 92 + (partIdx % 6),
-          tags: [`Klip${partIdx}`, 'DriaClip', 'Shorts'],
-        });
-
+        fallbackRanges.push({ start: curStart, end: curEnd, dur, isRemainder, idx: partIdx });
         curStart = curEnd;
         partIdx++;
       }
 
+      const fallbackThumbs = await captureVideoThumbnailsBatch(
+        currentSource.url,
+        fallbackRanges.map((r) => ({
+          timeSeconds: calculateClipThumbnailTime(r.start, r.end),
+          startTime: r.start,
+          endTime: r.end,
+          title: r.isRemainder ? `Klip ${r.idx} (Sisa ${r.dur}s)` : `Klip ${r.idx}`,
+        })),
+        config.aspectRatio,
+        config.verticalStyle,
+        currentSource.youtubeId,
+        config.cropPositionX ?? 50
+      );
+
+      const fallbackClips: GeneratedClip[] = fallbackRanges.map((r, i) => ({
+        id: `clip-fallback-${r.idx}`,
+        sourceId: currentSource.id,
+        title: r.isRemainder ? `Klip ${r.idx} (Sisa ${r.dur}s)` : `Klip ${r.idx}`,
+        hookText: `"Momen penting yang wajib Anda tonton pada bagian ${r.idx}"`,
+        startTime: Math.round(r.start),
+        endTime: Math.round(r.end),
+        duration: Math.round(r.dur),
+        aspectRatio: config.aspectRatio,
+        verticalStyle: config.verticalStyle,
+        cropPositionX: config.cropPositionX ?? 50,
+        exportQuality: config.exportQuality,
+        watermark: config.watermark !== false,
+        watermarkMode: config.watermarkMode || 'text',
+        watermarkText: config.watermarkText || 'DriaClip',
+        watermarkImageDataUrl: config.watermarkImageDataUrl,
+        watermarkImageScale: config.watermarkImageScale ?? 18,
+        watermarkImageOpacity: config.watermarkImageOpacity ?? 90,
+        watermarkPosition: config.watermarkPosition || 'safe-top-left',
+        watermarkStyle: config.watermarkStyle || 'neon-glow',
+        status: 'ready',
+        thumbnailBlobUrl: fallbackThumbs[i],
+        score: 92 + (r.idx % 6),
+        tags: [`Klip${r.idx}`, 'DriaClip', 'Shorts'],
+      }));
+
+      revokeClipsBlobs(generatedClips);
       setGeneratedClips(fallbackClips);
       setJob({
         id: '',
@@ -483,7 +506,15 @@ export default function App() {
           handleFineTuneSave(clip);
           downloadClipAsMp4(clip, undefined, 'mp4');
           return;
-        } catch (serverLocalErr) {
+        } catch (serverLocalErr: any) {
+          const msg = String(serverLocalErr?.message || '');
+          const isEndpointUnavailable =
+            msg.includes('Failed to fetch') ||
+            msg.includes('NetworkError') ||
+            msg.includes('HTTP 404');
+          if (!isEndpointUnavailable || clip.duration > 90) {
+            throw serverLocalErr;
+          }
           console.warn('Server local render notice, falling back to browser canvas slice:', serverLocalErr);
         }
       }
@@ -515,6 +546,7 @@ export default function App() {
         downloadClipAsMp4(clip, undefined, res.extension);
       } catch (err: any) {
         console.error('Direct slice error:', err);
+        throw err;
       }
     }
   };
@@ -554,6 +586,7 @@ export default function App() {
     const objectUrl = URL.createObjectURL(file);
     setCurrentSource((prev) => {
       if (!prev) return null;
+      revokeSourceBlob(prev, objectUrl);
       return {
         ...prev,
         file: file,
@@ -648,6 +681,8 @@ export default function App() {
             <InputSourceSection
               currentSource={currentSource}
               onReset={() => {
+                revokeSourceBlob(currentSource);
+                revokeClipsBlobs(generatedClips);
                 setCurrentSource(null);
                 setGeneratedClips([]);
                 setPreviewClip(null);
@@ -663,6 +698,8 @@ export default function App() {
                 });
               }}
               onSelectSource={(src) => {
+                revokeSourceBlob(currentSource, src.url);
+                revokeClipsBlobs(generatedClips);
                 setCurrentSource(src);
                 setGeneratedClips([]);
                 setPreviewClip(null);

@@ -58,10 +58,35 @@ export const InputSourceSection: React.FC<InputSourceSectionProps> = ({
 
     const objectUrl = URL.createObjectURL(file);
     const video = document.createElement('video');
-    video.preload = 'auto';
-    video.src = objectUrl;
+    video.preload = 'metadata';
+    video.muted = true;
+    video.playsInline = true;
+
+    let hasResolved = false;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const releaseProbeVideo = () => {
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      if (safetyTimer) {
+        clearTimeout(safetyTimer);
+        safetyTimer = null;
+      }
+      try {
+        video.onloadedmetadata = null;
+        video.ontimeupdate = null;
+        video.onerror = null;
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      } catch {}
+    };
 
     const commitSource = (rawDuration: number, vw: number = 1920, vh: number = 1080) => {
+      releaseProbeVideo();
       let finalDur = 60;
       if (isFinite(rawDuration) && !isNaN(rawDuration) && rawDuration > 0) {
         finalDur = Math.round(rawDuration);
@@ -92,8 +117,6 @@ export const InputSourceSection: React.FC<InputSourceSectionProps> = ({
       }, 200);
     };
 
-    let hasResolved = false;
-
     video.onloadedmetadata = () => {
       const vw = video.videoWidth || 1920;
       const vh = video.videoHeight || 1080;
@@ -111,7 +134,7 @@ export const InputSourceSection: React.FC<InputSourceSectionProps> = ({
             commitSource(video.duration, video.videoWidth || vw, video.videoHeight || vh);
           }
         };
-        setTimeout(() => {
+        fallbackTimer = setTimeout(() => {
           if (!hasResolved) {
             hasResolved = true;
             commitSource(video.duration || 120, video.videoWidth || vw, video.videoHeight || vh);
@@ -123,23 +146,19 @@ export const InputSourceSection: React.FC<InputSourceSectionProps> = ({
     video.onerror = () => {
       if (!hasResolved) {
         hasResolved = true;
-        const source: VideoSourceMetadata = {
-          id: `upload-${Date.now()}`,
-          title: file.name.replace(/\.[^/.]+$/, ''),
-          sourceType: 'upload',
-          url: objectUrl,
-          filename: file.name,
-          duration: 180,
-          width: 1920,
-          height: 1080,
-          sizeBytes: file.size,
-          format: ext.toUpperCase() || 'MP4',
-          file: file,
-        };
-        setIsReadingFile(false);
-        onSelectSource(source);
+        commitSource(180, 1920, 1080);
       }
     };
+
+    // Failsafe so large/corrupt containers never keep reading spinner stuck forever
+    safetyTimer = setTimeout(() => {
+      if (!hasResolved) {
+        hasResolved = true;
+        commitSource(180, 1920, 1080);
+      }
+    }, 5000);
+
+    video.src = objectUrl;
   };
 
   const handleDrag = (e: React.DragEvent) => {
@@ -219,8 +238,10 @@ export const InputSourceSection: React.FC<InputSourceSectionProps> = ({
               type="file"
               accept="video/*,.mp4,.webm,.mov,.m4v,.mkv,.avi,.flv,.wmv,.ts,.3gp"
               onChange={(e) => {
-                if (e.target.files && e.target.files[0]) {
-                  processSelectedFile(e.target.files[0]);
+                const picked = e.target.files?.[0];
+                e.target.value = '';
+                if (picked) {
+                  processSelectedFile(picked);
                 }
               }}
               className="hidden"

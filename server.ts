@@ -26,10 +26,32 @@ if (!fs.existsSync(UPLOAD_TMP_DIR)) {
   fs.mkdirSync(UPLOAD_TMP_DIR, { recursive: true });
 }
 
-// Sweep temporary uploaded sources & cached clips older than 30 minutes
+interface RenderJobState {
+  id: string;
+  status: 'processing' | 'completed' | 'error';
+  progress: number;
+  filePath?: string;
+  fileName?: string;
+  cleanup?: () => void;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+const renderJobs = new Map<string, RenderJobState>();
+
+// Sweep temporary uploaded sources, cached clips, & completed render jobs older than 30 minutes
 const TEMP_TTL_MS = 30 * 60 * 1000;
 setInterval(() => {
   const now = Date.now();
+  for (const [jobId, job] of renderJobs.entries()) {
+    if (job.status !== 'processing' && now - job.updatedAt > TEMP_TTL_MS) {
+      try {
+        job.cleanup?.();
+      } catch {}
+      renderJobs.delete(jobId);
+    }
+  }
   for (const dir of [UPLOAD_TMP_DIR, path.join(os.tmpdir(), 'driaclip_cache')]) {
     try {
       if (!fs.existsSync(dir)) continue;
@@ -128,18 +150,53 @@ app.post('/api/render-local-clip', (req, res) => {
 });
 
 /**
- * Route to receive chunked uploads for large video files (> 25MB)
- * Bypasses cloud proxy body limits completely.
+ * Route to receive chunked uploads for large video files (> 2MB)
+ * Supports idempotent byte-offset writes so chunk retries never corrupt the file.
  */
 app.post('/api/upload-chunk', (req, res) => {
   const uploadId = (req.headers['x-upload-id'] as string) || `chunk_${Date.now()}`;
   const safeUploadId = uploadId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 50);
   const chunkIndex = parseInt((req.headers['x-chunk-index'] as string) || '0', 10);
   const totalChunks = parseInt((req.headers['x-total-chunks'] as string) || '1', 10);
+  const chunkOffsetHeader = req.headers['x-chunk-offset'] as string | undefined;
+  const chunkOffset = chunkOffsetHeader !== undefined ? parseInt(chunkOffsetHeader, 10) : NaN;
 
   const targetPath = path.join(UPLOAD_TMP_DIR, `${safeUploadId}.mp4`);
-  const writeStream = fs.createWriteStream(targetPath, { flags: chunkIndex === 0 ? 'w' : 'a' });
 
+  if (!Number.isNaN(chunkOffset) && chunkOffset >= 0) {
+    const bodyChunks: Buffer[] = [];
+    req.on('data', (d: Buffer) => bodyChunks.push(d));
+    req.on('end', async () => {
+      try {
+        const buf = Buffer.concat(bodyChunks);
+        const mode = chunkIndex === 0 && !fs.existsSync(targetPath) ? 'w+' : chunkIndex === 0 ? 'w+' : 'r+';
+        const fh = await fs.promises.open(targetPath, mode);
+        try {
+          await fh.write(buf, 0, buf.length, chunkOffset);
+        } finally {
+          await fh.close();
+        }
+        res.json({
+          success: true,
+          uploadId: safeUploadId,
+          chunkIndex,
+          isComplete: chunkIndex + 1 >= totalChunks,
+        });
+      } catch (err) {
+        console.error('Upload chunk offset write error:', err);
+        res.status(500).json({ error: 'Gagal menyimpan potongan video' });
+      }
+    });
+    req.on('error', (err) => {
+      console.error('Upload chunk stream error:', err);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Gagal menerima potongan video' });
+      }
+    });
+    return;
+  }
+
+  const writeStream = fs.createWriteStream(targetPath, { flags: chunkIndex === 0 ? 'w' : 'a' });
   req.pipe(writeStream);
 
   writeStream.on('finish', () => {
@@ -193,6 +250,106 @@ app.post('/api/render-chunked-clip', async (req, res) => {
       details: err?.message || String(err),
     });
   }
+});
+
+/**
+ * Async render job API: avoids HTTP proxy 60s idle timeouts on long 1080p clips
+ * and streams real-time FFmpeg encoding progress.
+ */
+app.post('/api/render-jobs', (req, res) => {
+  try {
+    const { uploadId, ...options } = req.body || {};
+    if (!uploadId) {
+      return res.status(400).json({ error: 'Parameter uploadId wajib disertakan' });
+    }
+    const safeUploadId = String(uploadId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 50);
+    const targetPath = path.join(UPLOAD_TMP_DIR, `${safeUploadId}.mp4`);
+
+    if (!fs.existsSync(targetPath)) {
+      return res.status(404).json({ error: 'File video tidak ditemukan di server' });
+    }
+
+    try {
+      const now = new Date();
+      fs.utimesSync(targetPath, now, now);
+    } catch {}
+
+    const jobId = `job_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const jobState: RenderJobState = {
+      id: jobId,
+      status: 'processing',
+      progress: 1,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    renderJobs.set(jobId, jobState);
+
+    handleRenderLocalClip(targetPath, options, (pct) => {
+      const current = renderJobs.get(jobId);
+      if (current && current.status === 'processing') {
+        current.progress = Math.max(current.progress, pct);
+        current.updatedAt = Date.now();
+      }
+    })
+      .then(({ filePath, fileName, cleanup }) => {
+        const current = renderJobs.get(jobId);
+        if (!current) {
+          cleanup();
+          return;
+        }
+        current.status = 'completed';
+        current.progress = 100;
+        current.filePath = filePath;
+        current.fileName = fileName;
+        current.cleanup = cleanup;
+        current.updatedAt = Date.now();
+      })
+      .catch((err: any) => {
+        const current = renderJobs.get(jobId);
+        if (current) {
+          current.status = 'error';
+          current.error = err?.message || 'Gagal memproses video klip';
+          current.updatedAt = Date.now();
+        }
+      });
+
+    return res.status(202).json({ jobId, status: 'processing', progress: 1 });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Gagal memulai pemrosesan klip',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+app.get('/api/render-jobs/:jobId', (req, res) => {
+  const job = renderJobs.get(req.params.jobId);
+  if (!job) {
+    return res.status(404).json({ error: 'Job render tidak ditemukan atau sudah kedaluwarsa' });
+  }
+  job.updatedAt = Date.now();
+  return res.json({
+    jobId: job.id,
+    status: job.status,
+    progress: job.progress,
+    fileName: job.fileName,
+    error: job.error,
+  });
+});
+
+app.get('/api/render-jobs/:jobId/download', (req, res) => {
+  const job = renderJobs.get(req.params.jobId);
+  if (!job || job.status !== 'completed' || !job.filePath || !fs.existsSync(job.filePath)) {
+    return res.status(404).json({ error: 'File klip belum siap atau sudah kedaluwarsa' });
+  }
+  job.updatedAt = Date.now();
+  const fileName = job.fileName || 'driaclip.mp4';
+  if (req.query.download === '1') {
+    return res.download(job.filePath, fileName);
+  }
+  res.setHeader('Content-Type', 'video/mp4');
+  res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
+  return res.sendFile(job.filePath);
 });
 
 /**
@@ -321,6 +478,9 @@ if (isProd && fs.existsSync(distPath)) {
   });
   app.use(vite.middlewares);
 }
+
+httpServer.requestTimeout = 0;
+httpServer.headersTimeout = 120000;
 
 const server = httpServer.listen(PORT, '0.0.0.0', () => {
   console.log(`DriaClip Full-Stack Engine running on http://0.0.0.0:${PORT}`);

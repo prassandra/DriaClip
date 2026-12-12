@@ -759,28 +759,40 @@ export async function captureVideoThumbnail(
 
   // Handle Real Video Source (blob: or direct video URL):
   return new Promise((resolve) => {
-    const timeout = setTimeout(() => {
-      resolve(generateFallbackThumbnail(safeTime, aspectRatio, clipIndex, startTime, endTime, displayTitle));
-    }, 2500);
-
+    let settled = false;
     const video = document.createElement('video');
     if (!videoUrl.startsWith('blob:') && !videoUrl.startsWith('data:')) {
       video.crossOrigin = 'anonymous';
     }
-    video.src = videoUrl;
-    video.preload = 'auto';
+    video.preload = 'metadata';
     video.muted = true;
     video.playsInline = true;
 
     const cleanup = () => {
       clearTimeout(timeout);
+      video.removeEventListener('loadedmetadata', onLoadedMetadata);
+      video.removeEventListener('seeked', captureFrame);
+      video.removeEventListener('error', onError);
       try {
         video.pause();
+        video.removeAttribute('src');
+        video.load();
         if (video.parentNode) {
           video.parentNode.removeChild(video);
         }
       } catch {}
     };
+
+    const finish = (url: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(url);
+    };
+
+    const timeout = setTimeout(() => {
+      finish(generateFallbackThumbnail(safeTime, aspectRatio, clipIndex, startTime, endTime, displayTitle));
+    }, 3000);
 
     const captureFrame = () => {
       try {
@@ -790,8 +802,7 @@ export async function captureVideoThumbnail(
         const ctx = canvas.getContext('2d');
 
         if (!ctx) {
-          cleanup();
-          resolve(generateFallbackThumbnail(safeTime, aspectRatio, clipIndex, startTime, endTime, displayTitle));
+          finish(generateFallbackThumbnail(safeTime, aspectRatio, clipIndex, startTime, endTime, displayTitle));
           return;
         }
 
@@ -869,32 +880,295 @@ export async function captureVideoThumbnail(
         ctx.fillText(rangeStr, width - 14, height - 24);
 
         const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
-        cleanup();
-        resolve(dataUrl);
+        finish(dataUrl);
       } catch (err) {
         console.warn('Canvas capture fallback:', err);
-        cleanup();
-        resolve(generateFallbackThumbnail(safeTime, aspectRatio, clipIndex, startTime, endTime, displayTitle));
+        finish(generateFallbackThumbnail(safeTime, aspectRatio, clipIndex, startTime, endTime, displayTitle));
       }
     };
 
     const onLoadedMetadata = () => {
       try {
-        const targetTime = Math.min(Math.max(0.1, safeTime), (video.duration || 1) - 0.1);
+        const targetTime = Math.min(Math.max(0.1, safeTime), Math.max(0.1, (video.duration || 1) - 0.1));
         video.currentTime = targetTime;
       } catch {
-        cleanup();
-        resolve(generateFallbackThumbnail(safeTime, aspectRatio, clipIndex, startTime, endTime, displayTitle));
+        finish(generateFallbackThumbnail(safeTime, aspectRatio, clipIndex, startTime, endTime, displayTitle));
       }
+    };
+
+    const onError = () => {
+      finish(generateFallbackThumbnail(safeTime, aspectRatio, clipIndex, startTime, endTime, displayTitle));
     };
 
     video.addEventListener('loadedmetadata', onLoadedMetadata, { once: true });
     video.addEventListener('seeked', captureFrame, { once: true });
-    video.addEventListener('error', () => {
-      cleanup();
-      resolve(generateFallbackThumbnail(safeTime, aspectRatio, clipIndex, startTime, endTime, displayTitle));
-    }, { once: true });
+    video.addEventListener('error', onError, { once: true });
+    video.src = videoUrl;
   });
+}
+
+export interface BatchThumbnailRequest {
+  timeSeconds: number;
+  startTime: number;
+  endTime: number;
+  title?: string;
+}
+
+/**
+ * Generates thumbnails for multiple clips sequentially using ONE single <video preload="metadata"> element.
+ * Prevents mobile/desktop browser OOM crashes and automatic page reloads on long 20+ minute videos.
+ */
+export async function captureVideoThumbnailsBatch(
+  videoUrl: string,
+  items: BatchThumbnailRequest[],
+  aspectRatio: AspectRatio = '16:9',
+  verticalStyle: VerticalStyle = 'blur-background',
+  youtubeId?: string,
+  cropPositionX: number = 50,
+  onItemProgress?: (completedCount: number, totalCount: number) => void
+): Promise<string[]> {
+  if (items.length === 0) return [];
+
+  const ytReg = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?|shorts)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i;
+  const ytMatch = videoUrl.match(ytReg);
+  const yt = youtubeId || (ytMatch ? ytMatch[1] : null);
+
+  if (yt) {
+    const results: string[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const thumb = await captureVideoThumbnail(
+        videoUrl,
+        item.timeSeconds,
+        aspectRatio,
+        verticalStyle,
+        yt,
+        i,
+        item.startTime,
+        item.endTime,
+        item.title,
+        cropPositionX
+      );
+      results.push(thumb);
+      onItemProgress?.(i + 1, items.length);
+    }
+    return results;
+  }
+
+  let width = 640;
+  let height = 360;
+  if (aspectRatio === '9:16') {
+    width = 360;
+    height = 640;
+  } else if (aspectRatio === '1:1') {
+    width = 480;
+    height = 480;
+  }
+
+  const video = document.createElement('video');
+  if (!videoUrl.startsWith('blob:') && !videoUrl.startsWith('data:')) {
+    video.crossOrigin = 'anonymous';
+  }
+  video.preload = 'metadata';
+  video.muted = true;
+  video.playsInline = true;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+
+  const releaseSingleDecoder = () => {
+    try {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    } catch {}
+  };
+
+  try {
+    // Load metadata ONCE for all clips
+    const metadataReady = await new Promise<boolean>((resolve) => {
+      if (video.readyState >= 1) {
+        resolve(true);
+        return;
+      }
+      let done = false;
+      const timer = setTimeout(() => {
+        if (!done) {
+          done = true;
+          cleanupListeners();
+          resolve(false);
+        }
+      }, 6000);
+
+      const onMeta = () => {
+        if (!done) {
+          done = true;
+          cleanupListeners();
+          resolve(true);
+        }
+      };
+      const onErr = () => {
+        if (!done) {
+          done = true;
+          cleanupListeners();
+          resolve(false);
+        }
+      };
+      const cleanupListeners = () => {
+        clearTimeout(timer);
+        video.removeEventListener('loadedmetadata', onMeta);
+        video.removeEventListener('error', onErr);
+      };
+
+      video.addEventListener('loadedmetadata', onMeta, { once: true });
+      video.addEventListener('error', onErr, { once: true });
+      video.src = videoUrl;
+    });
+
+    const results: string[] = [];
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const safeTime = Math.max(0.1, item.timeSeconds);
+      const timeStr = formatTimeCode(safeTime);
+      const rangeStr = `${formatTimeCode(item.startTime)} - ${formatTimeCode(item.endTime)}`;
+      const displayTitle = item.title || `Klip ${i + 1}`;
+
+      if (!metadataReady || !ctx) {
+        results.push(generateFallbackThumbnail(safeTime, aspectRatio, i, item.startTime, item.endTime, displayTitle));
+        onItemProgress?.(i + 1, items.length);
+        continue;
+      }
+
+      const targetTime = Math.min(safeTime, Math.max(0.1, (video.duration || safeTime + 1) - 0.1));
+
+      const seekOk = await new Promise<boolean>((resolve) => {
+        let done = false;
+        const seekTimer = setTimeout(() => {
+          if (!done) {
+            done = true;
+            video.removeEventListener('seeked', onSeeked);
+            resolve(false);
+          }
+        }, 2500);
+
+        const onSeeked = () => {
+          if (!done) {
+            done = true;
+            clearTimeout(seekTimer);
+            resolve(true);
+          }
+        };
+
+        video.addEventListener('seeked', onSeeked, { once: true });
+        try {
+          if (Math.abs(video.currentTime - targetTime) < 0.05) {
+            // Already at target time
+            done = true;
+            clearTimeout(seekTimer);
+            video.removeEventListener('seeked', onSeeked);
+            resolve(true);
+            return;
+          }
+          video.currentTime = targetTime;
+        } catch {
+          done = true;
+          clearTimeout(seekTimer);
+          video.removeEventListener('seeked', onSeeked);
+          resolve(false);
+        }
+      });
+
+      if (!seekOk) {
+        results.push(generateFallbackThumbnail(safeTime, aspectRatio, i, item.startTime, item.endTime, displayTitle));
+        onItemProgress?.(i + 1, items.length);
+        continue;
+      }
+
+      try {
+        const vw = video.videoWidth || 640;
+        const vh = video.videoHeight || 360;
+        ctx.clearRect(0, 0, width, height);
+
+        if (aspectRatio === '9:16') {
+          if (verticalStyle === 'blur-background') {
+            ctx.save();
+            ctx.filter = 'blur(18px) brightness(0.65)';
+            const scale = Math.max(width / vw, height / vh);
+            const bgW = vw * scale;
+            const bgH = vh * scale;
+            ctx.drawImage(video, (width - bgW) / 2, (height - bgH) / 2, bgW, bgH);
+            ctx.restore();
+
+            const fitScale = width / vw;
+            const fgH = vh * fitScale;
+            ctx.drawImage(video, 0, (height - fgH) / 2, width, fgH);
+          } else if (verticalStyle === 'letterbox') {
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, width, height);
+            const fitScale = width / vw;
+            const fgH = vh * fitScale;
+            ctx.drawImage(video, 0, (height - fgH) / 2, width, fgH);
+          } else {
+            const scale = Math.max(width / vw, height / vh);
+            const fgW = vw * scale;
+            const fgH = vh * scale;
+            const panRatio = Math.max(0, Math.min(100, cropPositionX ?? 50)) / 100;
+            const fgX = (width - fgW) * panRatio;
+            const fgY = (height - fgH) / 2;
+            ctx.drawImage(video, 0, 0, vw, vh, fgX, fgY, fgW, fgH);
+          }
+        } else if (aspectRatio === '1:1') {
+          const minDim = Math.min(vw, vh);
+          const maxCropX = Math.max(0, vw - minDim);
+          const ratio = Math.max(0, Math.min(100, cropPositionX)) / 100;
+          const cropX = maxCropX * ratio;
+          const cropY = (vh - minDim) / 2;
+          ctx.drawImage(video, cropX, cropY, minDim, minDim, 0, 0, width, height);
+        } else {
+          ctx.drawImage(video, 0, 0, width, height);
+        }
+
+        const grad = ctx.createLinearGradient(0, height * 0.6, 0, height);
+        grad.addColorStop(0, 'rgba(0,0,0,0)');
+        grad.addColorStop(1, 'rgba(0,0,0,0.85)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+        ctx.strokeStyle = '#a855f7';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(12, height - 44, 125, 30, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = 'bold 12px monospace';
+        ctx.fillStyle = '#c084fc';
+        ctx.textAlign = 'left';
+        ctx.fillText(`Mulai: ${timeStr}`, 22, height - 24);
+
+        ctx.font = '11px monospace';
+        ctx.fillStyle = '#f1f5f9';
+        ctx.textAlign = 'right';
+        ctx.fillText(rangeStr, width - 14, height - 24);
+
+        results.push(canvas.toDataURL('image/jpeg', 0.88));
+      } catch {
+        results.push(generateFallbackThumbnail(safeTime, aspectRatio, i, item.startTime, item.endTime, displayTitle));
+      }
+
+      onItemProgress?.(i + 1, items.length);
+      // Yield to browser UI thread between frames so UI remains responsive
+      await new Promise((r) => setTimeout(r, 0));
+    }
+
+    return results;
+  } finally {
+    releaseSingleDecoder();
+  }
 }
 
 /**
@@ -1534,7 +1808,7 @@ async function uploadSourceChunksOnce(
   }
 
   const uploadPromise = (async () => {
-    const CHUNK_SIZE = 8 * 1024 * 1024;
+    const CHUNK_SIZE = 2 * 1024 * 1024; // 2MB chunks prevent proxy 413/timeout issues on large 20+ min videos
     const totalChunks = Math.max(1, Math.ceil(blobOrFile.size / CHUNK_SIZE));
     const uploadId = `chunk_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
@@ -1543,19 +1817,41 @@ async function uploadSourceChunksOnce(
       const end = Math.min(blobOrFile.size, (i + 1) * CHUNK_SIZE);
       const chunkBlob = blobOrFile.slice(start, end);
 
-      const chunkRes = await fetch('/api/upload-chunk', {
-        method: 'POST',
-        headers: {
-          'x-upload-id': uploadId,
-          'x-chunk-index': String(i),
-          'x-total-chunks': String(totalChunks),
-          'Content-Type': 'application/octet-stream',
-        },
-        body: chunkBlob,
-      });
+      let uploadedChunk = false;
+      let lastChunkErr: any = null;
 
-      if (!chunkRes.ok) {
-        throw new Error('Gagal mengunggah potongan video ke server');
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const chunkRes = await fetch('/api/upload-chunk', {
+            method: 'POST',
+            headers: {
+              'x-upload-id': uploadId,
+              'x-chunk-index': String(i),
+              'x-total-chunks': String(totalChunks),
+              'x-chunk-offset': String(start),
+              'Content-Type': 'application/octet-stream',
+            },
+            body: chunkBlob,
+          });
+
+          if (!chunkRes.ok) {
+            const errBody = await chunkRes.json().catch(() => ({}));
+            throw new Error(errBody.error || `HTTP ${chunkRes.status}`);
+          }
+          uploadedChunk = true;
+          break;
+        } catch (err) {
+          lastChunkErr = err;
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+          }
+        }
+      }
+
+      if (!uploadedChunk) {
+        throw new Error(
+          `Gagal mengunggah potongan video (${i + 1}/${totalChunks}) ke server: ${lastChunkErr?.message || 'Koneksi terputus'}`
+        );
       }
 
       const uploadPct = 10 + Math.round(((i + 1) / totalChunks) * 45);
@@ -1576,76 +1872,113 @@ async function uploadSourceChunksOnce(
 
 /**
  * Downloads a genuine MP4 clip rendered server-side from local file/blob via ffmpeg.
- * Caches uploads > 2MB on the server across sequential clip downloads and emits live progress.
+ * Caches uploads > 2MB on the server across sequential clip downloads and uses async job polling
+ * so long clips never hit proxy 60s HTTP idle timeouts.
  */
 export async function downloadServerRenderedLocalClip(
   clip: GeneratedClip,
   blobOrFile: Blob | File,
   onProgress?: (percent: number) => void
-): Promise<{ blob: Blob; url: string }> {
+): Promise<{ blob?: Blob; url: string }> {
   const hasCustomImagePayload =
     clip.watermark !== false &&
     (clip.watermarkMode === 'image' || clip.watermarkMode === 'both') &&
     !!clip.watermarkImageDataUrl;
 
-  // For files > 2MB OR when carrying an image watermark data URL, use chunked upload + JSON body
+  // For files > 2MB OR when carrying an image watermark data URL, use chunked upload + async render job
   if (blobOrFile.size > 2 * 1024 * 1024 || hasCustomImagePayload) {
     onProgress?.(10);
 
-    const runChunkedRender = async (allowRetry: boolean): Promise<{ blob: Blob; url: string }> => {
+    const runChunkedRender = async (allowRetry: boolean): Promise<{ blob?: Blob; url: string }> => {
       const uploadId = await uploadSourceChunksOnce(blobOrFile, onProgress);
 
-      let fakeProgress = 60;
-      onProgress?.(fakeProgress);
-      const progressTimer = setInterval(() => {
-        fakeProgress = Math.min(94, fakeProgress + 3);
-        onProgress?.(fakeProgress);
-      }, 450);
+      const payload = {
+        uploadId,
+        startTime: clip.startTime,
+        endTime: clip.endTime,
+        aspectRatio: clip.aspectRatio,
+        verticalStyle: clip.verticalStyle,
+        cropPositionX: clip.cropPositionX ?? 50,
+        zoomOutPercent: clip.zoomOutPercent ?? 20,
+        quality: clip.exportQuality || '720p',
+        title: clip.title || 'clip',
+        watermark: clip.watermark !== false,
+        watermarkMode: clip.watermarkMode || (clip.watermarkImageDataUrl ? 'image' : 'text'),
+        watermarkText: clip.watermarkText || 'DriaClip',
+        watermarkImageDataUrl: clip.watermarkImageDataUrl,
+        watermarkImageScale: clip.watermarkImageScale ?? 18,
+        watermarkImageOpacity: clip.watermarkImageOpacity ?? 90,
+        watermarkPosition: clip.watermarkPosition || 'safe-top-left',
+        watermarkStyle: clip.watermarkStyle || 'neon-glow',
+      };
 
-      try {
-        const renderRes = await fetch('/api/render-chunked-clip', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            uploadId,
-            startTime: clip.startTime,
-            endTime: clip.endTime,
-            aspectRatio: clip.aspectRatio,
-            verticalStyle: clip.verticalStyle,
-            cropPositionX: clip.cropPositionX ?? 50,
-            zoomOutPercent: clip.zoomOutPercent ?? 20,
-            quality: clip.exportQuality || '720p',
-            title: clip.title || 'clip',
-            watermark: clip.watermark !== false,
-            watermarkMode: clip.watermarkMode || (clip.watermarkImageDataUrl ? 'image' : 'text'),
-            watermarkText: clip.watermarkText || 'DriaClip',
-            watermarkImageDataUrl: clip.watermarkImageDataUrl,
-            watermarkImageScale: clip.watermarkImageScale ?? 18,
-            watermarkImageOpacity: clip.watermarkImageOpacity ?? 90,
-            watermarkPosition: clip.watermarkPosition || 'safe-top-left',
-            watermarkStyle: clip.watermarkStyle || 'neon-glow',
-          }),
-        });
+      onProgress?.(56);
+      const jobRes = await fetch('/api/render-jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
 
-        if (renderRes.status === 404 && allowRetry) {
+      if (jobRes.status === 404) {
+        const errBody = await jobRes.json().catch(() => ({}));
+        // If uploadId expired on server, re-upload once
+        if (errBody?.error?.includes('File video tidak ditemukan') && allowRetry) {
           uploadedSourceIdCache.delete(blobOrFile);
-          clearInterval(progressTimer);
           return runChunkedRender(false);
         }
-
-        if (!renderRes.ok) {
-          const err = await renderRes.json().catch(() => ({}));
+        // Fallback if /api/render-jobs endpoint doesn't exist
+        const syncRes = await fetch('/api/render-chunked-clip', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!syncRes.ok) {
+          const err = await syncRes.json().catch(() => ({}));
           throw new Error(err.details || err.error || 'Gagal memproses klip video besar');
         }
-
-        onProgress?.(98);
-        const blob = await renderRes.blob();
+        const blob = await syncRes.blob();
         const url = URL.createObjectURL(blob);
         onProgress?.(100);
         return { blob, url };
-      } finally {
-        clearInterval(progressTimer);
       }
+
+      if (!jobRes.ok) {
+        const err = await jobRes.json().catch(() => ({}));
+        throw new Error(err.details || err.error || 'Gagal memulai pemrosesan klip video');
+      }
+
+      const { jobId } = await jobRes.json();
+      if (!jobId) {
+        throw new Error('Server tidak mengembalikan ID job render');
+      }
+
+      // Poll job status until completed (immune to 60s HTTP idle timeouts)
+      const maxWaitMs = Math.max(360000, (clip.duration || 60) * 8000);
+      const startedAt = Date.now();
+
+      while (Date.now() - startedAt < maxWaitMs) {
+        await new Promise((r) => setTimeout(r, 700));
+        const statusRes = await fetch(`/api/render-jobs/${encodeURIComponent(jobId)}`);
+        if (!statusRes.ok) {
+          const err = await statusRes.json().catch(() => ({}));
+          throw new Error(err.error || 'Status render klip tidak ditemukan');
+        }
+        const statusData = await statusRes.json();
+        const mappedPct = 56 + Math.round(((statusData.progress || 0) / 100) * 42);
+        onProgress?.(Math.min(99, mappedPct));
+
+        if (statusData.status === 'completed') {
+          onProgress?.(100);
+          return {
+            url: `/api/render-jobs/${encodeURIComponent(jobId)}/download`,
+          };
+        }
+        if (statusData.status === 'error') {
+          throw new Error(statusData.error || 'FFmpeg gagal memproses klip video');
+        }
+      }
+
+      throw new Error('Waktu pemrosesan klip video melebihi batas. Coba turunkan resolusi ke 720p atau perpendek durasi klip.');
     };
 
     return runChunkedRender(true);
@@ -1701,9 +2034,13 @@ export function downloadClipAsMp4(clip: GeneratedClip, fallbackSourceUrl?: strin
   const safeTitle = (clip.title || 'clip').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30);
   const ext = preferredExt || clip.videoExtension || 'mp4';
   const fileName = `driaclip_${clip.exportQuality || '1080p'}_${safeTitle || clip.id}.${ext}`;
-  const downloadTarget = clip.videoBlobUrl || fallbackSourceUrl;
+  const rawTarget = clip.videoBlobUrl || fallbackSourceUrl;
 
-  if (downloadTarget) {
+  if (rawTarget) {
+    const downloadTarget = rawTarget.startsWith('/api/render-jobs/') && !rawTarget.includes('download=1')
+      ? `${rawTarget}${rawTarget.includes('?') ? '&' : '?'}download=1`
+      : rawTarget;
+
     const a = document.createElement('a');
     a.href = downloadTarget;
     a.download = fileName;

@@ -147,6 +147,19 @@ export const VideoTimelineScrubber: React.FC<VideoTimelineScrubberProps> = ({
     }
   }, [source?.id, source?.duration, source?.url]);
 
+  // Release media decoder on unmount
+  useEffect(() => {
+    return () => {
+      if (videoRef.current) {
+        try {
+          videoRef.current.pause();
+          videoRef.current.removeAttribute('src');
+          videoRef.current.load();
+        } catch {}
+      }
+    };
+  }, []);
+
   const handleTimeUpdate = () => {
     if (videoRef.current) {
       setCurrentTime(videoRef.current.currentTime);
@@ -456,7 +469,7 @@ export const VideoTimelineScrubber: React.FC<VideoTimelineScrubberProps> = ({
               onEnded={() => setIsPlaying(false)}
               className="w-full h-full object-contain cursor-pointer"
               playsInline
-              preload="auto"
+              preload="metadata"
               onClick={togglePlay}
             />
 

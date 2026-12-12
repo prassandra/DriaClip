@@ -1,7 +1,7 @@
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import type { IncomingMessage, ServerResponse } from 'http';
 import type { TrackingKeyframe, WatermarkMode } from '../types/driaclip.ts';
@@ -108,6 +108,8 @@ function getBaseEncoderArgs(outputPath: string): string[] {
     '2',
     '-af',
     'aresample=async=1000',
+    '-max_muxing_queue_size',
+    '1024',
     outputPath,
   ];
 }
@@ -598,12 +600,85 @@ export async function handleRenderClip(body: RenderClipRequest): Promise<{ fileP
   }
 }
 
+function runFFmpegWithProgress(
+  args: string[],
+  durationSeconds: number,
+  timeoutMs: number,
+  onProgress?: (percent: number) => void
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const fullArgs = ['-progress', 'pipe:1', '-nostats', ...args];
+    const child = spawn('/usr/bin/ffmpeg', fullArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderrTail = '';
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        try {
+          child.kill('SIGKILL');
+        } catch {}
+        reject(new Error(`FFmpeg timeout after ${Math.round(timeoutMs / 1000)}s`));
+      }
+    }, timeoutMs);
+
+    let stdoutBuf = '';
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdoutBuf += chunk.toString();
+      const lines = stdoutBuf.split('\n');
+      stdoutBuf = lines.pop() || '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('out_time_us=')) {
+          const us = Number(trimmed.slice('out_time_us='.length));
+          if (Number.isFinite(us) && durationSeconds > 0) {
+            const pct = Math.min(99, Math.max(1, Math.round((us / 1_000_000 / durationSeconds) * 100)));
+            onProgress?.(pct);
+          }
+        } else if (trimmed.startsWith('out_time_ms=')) {
+          const ms = Number(trimmed.slice('out_time_ms='.length));
+          if (Number.isFinite(ms) && durationSeconds > 0) {
+            // Note: FFmpeg's out_time_ms is actually in microseconds despite its name
+            const pct = Math.min(99, Math.max(1, Math.round((ms / 1_000_000 / durationSeconds) * 100)));
+            onProgress?.(pct);
+          }
+        }
+      }
+    });
+
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderrTail = (stderrTail + chunk.toString()).slice(-4000);
+    });
+
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      if (code === 0) {
+        onProgress?.(100);
+        resolve();
+      } else {
+        reject(new Error(`FFmpeg exited with code ${code}: ${stderrTail.slice(-500)}`));
+      }
+    });
+  });
+}
+
 /**
  * Handle rendering a local video file with accurate trimming and aspect ratio transformation
  */
 export async function handleRenderLocalClip(
   sourceFilePath: string,
-  options: RenderClipRequest
+  options: RenderClipRequest,
+  onProgress?: (percent: number) => void
 ): Promise<{ filePath: string; fileName: string; cleanup: () => void }> {
   const {
     startTime = 0,
@@ -644,7 +719,7 @@ export async function handleRenderLocalClip(
       wmImagePath = writeTempWatermarkImage(clipId, options.watermarkImageDataUrl);
     }
 
-    const ffmpegTimeoutMs = Math.max(300000, safeDuration * 5000);
+    const ffmpegTimeoutMs = Math.max(300000, safeDuration * 6000);
 
     const ffmpegArgs: string[] = [
       '-y',
@@ -667,7 +742,11 @@ export async function handleRenderLocalClip(
 
     appendVideoFilterArgs(ffmpegArgs, options, targetW, targetH, wmImagePath, finalClipPath);
 
-    await execFileAsync('/usr/bin/ffmpeg', ffmpegArgs, { timeout: ffmpegTimeoutMs });
+    if (onProgress) {
+      await runFFmpegWithProgress(ffmpegArgs, safeDuration, ffmpegTimeoutMs, onProgress);
+    } else {
+      await execFileAsync('/usr/bin/ffmpeg', ffmpegArgs, { timeout: ffmpegTimeoutMs });
+    }
 
     if (!fs.existsSync(finalClipPath)) {
       throw new Error('FFmpeg gagal menghasilkan file klip final');

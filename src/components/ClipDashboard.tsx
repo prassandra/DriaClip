@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { 
   Download, 
   Archive, 
@@ -125,9 +125,26 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
   const [ytElapsed, setYtElapsed] = useState(0);
   const [ytOffset, setYtOffset] = useState(0);
   const [ytIframeKey, setYtIframeKey] = useState(0);
+  const pendingAutoPlayTargetRef = useRef<number | null>(null);
+  const isCardActive = activePlayingId === clip.id;
 
-  // Fixed center-crop (tengah-tengah frame)
-  const activeCropX = 50;
+  const setVideoRef = useCallback((el: HTMLVideoElement | null) => {
+    if (!el && videoRef.current) {
+      try {
+        videoRef.current.pause();
+        videoRef.current.removeAttribute('src');
+        videoRef.current.load();
+      } catch {}
+    }
+    videoRef.current = el;
+  }, []);
+
+  const activateAndPlayAt = (targetTime: number) => {
+    pendingAutoPlayTargetRef.current = targetTime;
+    setClipCurrentTime(targetTime);
+    setIsPlaying(true);
+    onSetActivePlayingId(clip.id);
+  };
 
   const handleSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     e.stopPropagation();
@@ -140,8 +157,11 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
       onSetActivePlayingId(clip.id);
       return;
     }
-    if (!videoRef.current) return;
     const target = boundaryStart + val;
+    if (!isCardActive || !videoRef.current) {
+      activateAndPlayAt(target);
+      return;
+    }
     videoRef.current.currentTime = target;
     setClipCurrentTime(target);
   };
@@ -153,17 +173,34 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
     }
   }, [isMuted]);
 
-  // Pause when another clip starts playing
+  // Pause and release decoder when another clip becomes active or card becomes inactive
   useEffect(() => {
-    if (activePlayingId && activePlayingId !== clip.id) {
+    if (!isCardActive) {
       if (isPlaying) {
         setIsPlaying(false);
-        if (videoRef.current && !videoRef.current.paused) {
+      }
+      if (videoRef.current) {
+        try {
           videoRef.current.pause();
-        }
+          videoRef.current.removeAttribute('src');
+          videoRef.current.load();
+        } catch {}
       }
     }
-  }, [activePlayingId, clip.id, isPlaying]);
+  }, [isCardActive, isPlaying]);
+
+  // Release decoder on unmount
+  useEffect(() => {
+    return () => {
+      if (videoRef.current) {
+        try {
+          videoRef.current.pause();
+          videoRef.current.removeAttribute('src');
+          videoRef.current.load();
+        } catch {}
+      }
+    };
+  }, []);
 
   // For YouTube playback: track elapsed within clip boundaries smoothly without reloading iframe
   useEffect(() => {
@@ -199,8 +236,32 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
     }
   }, [boundaryStart, videoSrc, isPlaying]);
 
-  const handleLoadedMetadata = () => {
-    if (videoRef.current && !isPlaying) {
+  const handleLoadedMetadata = async () => {
+    if (!videoRef.current) return;
+    const target = pendingAutoPlayTargetRef.current;
+    if (target !== null) {
+      pendingAutoPlayTargetRef.current = null;
+      videoRef.current.currentTime = target;
+      setClipCurrentTime(target);
+      try {
+        await videoRef.current.play();
+        setIsPlaying(true);
+      } catch {
+        if (videoRef.current && !videoRef.current.error) {
+          videoRef.current.muted = true;
+          setIsMuted(true);
+          try {
+            await videoRef.current.play();
+            setIsPlaying(true);
+          } catch {
+            setIsPlaying(false);
+          }
+        }
+      }
+      return;
+    }
+
+    if (!isPlaying) {
       if (Math.abs(videoRef.current.currentTime - boundaryStart) > 0.5) {
         videoRef.current.currentTime = boundaryStart;
       }
@@ -233,10 +294,21 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
       return;
     }
 
-    if (!videoRef.current) return;
+    if (!videoSrc) {
+      console.warn('[DriaClip] No playable video source available for this clip');
+      setIsPlaying(false);
+      onSetActivePlayingId(null);
+      return;
+    }
 
-    // Guard: Prevent play() if no valid video source exists or video has errored
-    if (!videoSrc || videoRef.current.error || videoRef.current.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
+    // Mount single active <video> lazily when card is clicked
+    if (!isCardActive || !videoRef.current) {
+      activateAndPlayAt(boundaryStart);
+      return;
+    }
+
+    // Guard: Prevent play() if video has errored
+    if (videoRef.current.error || videoRef.current.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
       console.warn('[DriaClip] No playable video source available for this clip');
       setIsPlaying(false);
       onSetActivePlayingId(null);
@@ -284,9 +356,10 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
 
   const toggleMute = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!videoRef.current) return;
     const nextMuted = !isMuted;
-    videoRef.current.muted = nextMuted;
+    if (videoRef.current) {
+      videoRef.current.muted = nextMuted;
+    }
     setIsMuted(nextMuted);
   };
 
@@ -301,8 +374,12 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
       return;
     }
 
-    if (!videoRef.current) return;
-    if (!videoSrc || videoRef.current.error || videoRef.current.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
+    if (!videoSrc) return;
+    if (!isCardActive || !videoRef.current) {
+      activateAndPlayAt(boundaryStart);
+      return;
+    }
+    if (videoRef.current.error || videoRef.current.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
       return;
     }
     onSetActivePlayingId(clip.id);
@@ -337,8 +414,11 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
       return;
     }
 
-    if (!videoRef.current) return;
     const target = boundaryStart + ratio * (boundaryEnd - boundaryStart);
+    if (!isCardActive || !videoRef.current) {
+      activateAndPlayAt(target);
+      return;
+    }
     videoRef.current.currentTime = target;
     setClipCurrentTime(target);
   };
@@ -643,51 +723,86 @@ const ClipCardItem: React.FC<ClipCardItemProps> = ({
               <div className="absolute inset-0 bg-black pointer-events-none" />
             )}
 
-            <video
-              ref={videoRef}
-              src={videoSrc}
-              poster={clip.thumbnailBlobUrl}
-              onLoadedMetadata={handleLoadedMetadata}
-              onTimeUpdate={handleTimeUpdate}
-              onPlay={() => setIsPlaying(true)}
-              onPause={() => setIsPlaying(false)}
-              onError={(e) => {
-                console.warn('[DriaClip] Native video element load state:', e);
-                setIsPlaying(false);
-              }}
-              onEnded={() => {
-                setIsPlaying(false);
-                if (videoRef.current) {
-                  videoRef.current.currentTime = boundaryStart;
-                  setClipCurrentTime(boundaryStart);
-                }
-              }}
-              playsInline
-              preload="metadata"
-              muted={isMuted}
-              style={{
-                objectPosition: `${clip.cropPositionX ?? 50}% center`,
-              }}
-              className={`w-full h-full cursor-pointer relative z-10 transition-transform ${
-                isVertical
-                  ? clip.verticalStyle === 'blur-background'
-                    ? 'object-contain'
-                    : clip.verticalStyle === 'letterbox'
-                    ? 'object-contain bg-black'
-                    : 'object-cover'
-                  : isSquare
-                  ? 'object-cover'
-                  : 'object-contain'
-              }`}
-              onClick={togglePlay}
-            />
+            {isCardActive ? (
+              <video
+                ref={setVideoRef}
+                src={videoSrc}
+                poster={clip.thumbnailBlobUrl}
+                onLoadedMetadata={handleLoadedMetadata}
+                onTimeUpdate={handleTimeUpdate}
+                onPlay={() => setIsPlaying(true)}
+                onPause={() => setIsPlaying(false)}
+                onError={(e) => {
+                  console.warn('[DriaClip] Native video element load state:', e);
+                  setIsPlaying(false);
+                  onSetActivePlayingId(null);
+                }}
+                onEnded={() => {
+                  setIsPlaying(false);
+                  onSetActivePlayingId(null);
+                  if (videoRef.current) {
+                    videoRef.current.currentTime = boundaryStart;
+                    setClipCurrentTime(boundaryStart);
+                  }
+                }}
+                playsInline
+                preload="metadata"
+                muted={isMuted}
+                style={{
+                  objectPosition: `${clip.cropPositionX ?? 50}% center`,
+                }}
+                className={`w-full h-full cursor-pointer relative z-10 transition-transform ${
+                  isVertical
+                    ? clip.verticalStyle === 'blur-background'
+                      ? 'object-contain'
+                      : clip.verticalStyle === 'letterbox'
+                      ? 'object-contain bg-black'
+                      : 'object-cover'
+                    : isSquare
+                    ? 'object-cover'
+                    : 'object-contain'
+                }`}
+                onClick={togglePlay}
+              />
+            ) : (
+              <div
+                onClick={togglePlay}
+                className="relative z-10 w-full h-full cursor-pointer flex items-center justify-center"
+              >
+                {clip.thumbnailBlobUrl ? (
+                  <img
+                    src={clip.thumbnailBlobUrl}
+                    alt={clip.title}
+                    style={{
+                      objectPosition: `${clip.cropPositionX ?? 50}% center`,
+                    }}
+                    className={`w-full h-full transition-transform ${
+                      isVertical
+                        ? clip.verticalStyle === 'blur-background'
+                          ? 'object-contain'
+                          : clip.verticalStyle === 'letterbox'
+                          ? 'object-contain bg-black'
+                          : 'object-cover'
+                        : isSquare
+                        ? 'object-cover'
+                        : 'object-contain'
+                    }`}
+                  />
+                ) : (
+                  <div className="flex flex-col items-center gap-2 text-slate-400">
+                    <Video className="h-8 w-8 text-violet-400" />
+                    <span className="text-xs font-mono">DriaClip</span>
+                  </div>
+                )}
+              </div>
+            )}
 
-            {/* Big Center Play Icon (When paused) */}
-            {!isPlaying && (
+            {/* Big Center Play Icon (When paused or idle) */}
+            {(!isPlaying || !isCardActive) && (
               <button
                 type="button"
                 onClick={togglePlay}
-                className="absolute flex h-12 w-12 sm:h-14 sm:w-14 items-center justify-center rounded-full bg-violet-600/90 text-white backdrop-blur-xs shadow-xl transform transition-transform hover:scale-110 cursor-pointer z-10"
+                className="absolute flex h-12 w-12 sm:h-14 sm:w-14 items-center justify-center rounded-full bg-violet-600/90 text-white backdrop-blur-xs shadow-xl transform transition-transform hover:scale-110 cursor-pointer z-15"
                 aria-label={isId ? 'Putar Klip' : 'Play Clip'}
               >
                 <Play className="h-6 w-6 fill-white translate-x-0.5" />
@@ -1004,7 +1119,15 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
             clip.videoExtension = 'mp4';
             downloadClipAsMp4(clip, undefined, 'mp4');
             return true;
-          } catch (serverLocalErr) {
+          } catch (serverLocalErr: any) {
+            const msg = String(serverLocalErr?.message || '');
+            const isEndpointUnavailable =
+              msg.includes('Failed to fetch') ||
+              msg.includes('NetworkError') ||
+              msg.includes('HTTP 404');
+            if (!isEndpointUnavailable || clip.duration > 90) {
+              throw serverLocalErr;
+            }
             console.warn('Server local render notice, falling back to browser slice:', serverLocalErr);
           }
         } else if (source.url && (source.url.startsWith('/samples/') || source.url.includes('/samples/'))) {
@@ -1110,21 +1233,71 @@ export const ClipDashboard: React.FC<ClipDashboardProps> = ({
         }))
       }, null, 2));
 
-      setZipProgress(50);
+      setZipProgress(15);
 
       for (let i = 0; i < clips.length; i++) {
         const c = clips[i];
+        const basePct = 15 + Math.round((i / clips.length) * 75);
+        const spanPct = Math.max(1, Math.round(75 / clips.length));
+
+        if (!c.videoBlobUrl) {
+          if (source?.file) {
+            const rendered = await downloadServerRenderedLocalClip(
+              c,
+              source.file,
+              (pct) => {
+                setZipProgress(Math.min(92, basePct + Math.round((pct / 100) * spanPct)));
+              }
+            );
+            c.videoBlobUrl = rendered.url;
+            c.videoExtension = 'mp4';
+          } else if (source?.youtubeId || (source?.url && !source.url.startsWith('blob:') && !source.url.startsWith('data:'))) {
+            const rendered = await downloadServerRenderedClip(c, source.url, source.youtubeId);
+            c.videoBlobUrl = rendered.url;
+            c.videoExtension = 'mp4';
+          } else if (source?.url && c.duration <= 90) {
+            const rendered = await renderClipBlob(
+              source.url,
+              c.startTime,
+              c.endTime,
+              c.aspectRatio,
+              c.verticalStyle,
+              c.exportQuality || '720p',
+              (pct) => {
+                setZipProgress(Math.min(92, basePct + Math.round((pct / 100) * spanPct)));
+              },
+              c.cropPositionX ?? 50,
+              c.trackingKeyframes,
+              c.zoomOutPercent ?? 20,
+              c.watermark !== false,
+              c.watermarkPosition || 'safe-top-left',
+              c.watermarkText || 'DriaClip',
+              c.watermarkStyle || 'neon-glow',
+              c.watermarkMode || 'text',
+              c.watermarkImageDataUrl,
+              c.watermarkImageScale ?? 18,
+              c.watermarkImageOpacity ?? 90
+            );
+            c.videoBlobUrl = rendered.url;
+            c.videoExtension = rendered.extension;
+          }
+        }
+
         if (c.videoBlobUrl) {
           const res = await fetch(c.videoBlobUrl);
+          if (!res.ok) {
+            throw new Error(`Gagal mengunduh Klip #${i + 1} ke arsip ZIP (HTTP ${res.status})`);
+          }
           const blob = await res.blob();
-          folder?.file(`clip_${i + 1}_${c.duration}s_${c.exportQuality}_${c.aspectRatio.replace(':', 'x')}.mp4`, blob);
+          const ext = c.videoExtension || 'mp4';
+          folder?.file(`clip_${i + 1}_${c.duration}s_${c.exportQuality}_${c.aspectRatio.replace(':', 'x')}.${ext}`, blob);
         } else {
           folder?.file(`clip_${i + 1}_info.txt`, `Clip: ${c.title}\nDuration: ${c.duration}s\nResolution: ${c.exportQuality}\nCut Range: ${formatTimeCode(c.startTime)} - ${formatTimeCode(c.endTime)}\nRatio: ${c.aspectRatio}\nHook: ${c.hookText}`);
         }
-        setZipProgress(50 + Math.round(((i + 1) / clips.length) * 40));
+        setZipProgress(Math.min(95, 15 + Math.round(((i + 1) / clips.length) * 78)));
       }
 
-      const content = await zip.generateAsync({ type: 'blob' });
+      const content = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
       const downloadUrl = URL.createObjectURL(content);
       const a = document.createElement('a');
       a.href = downloadUrl;

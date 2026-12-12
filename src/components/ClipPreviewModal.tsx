@@ -192,6 +192,18 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
     }
   }, [clip, videoSrc, boundaryStart]);
 
+  useEffect(() => {
+    return () => {
+      if (videoRef.current) {
+        try {
+          videoRef.current.pause();
+          videoRef.current.removeAttribute('src');
+          videoRef.current.load();
+        } catch {}
+      }
+    };
+  }, []);
+
   const handleTimeUpdate = () => {
     if (!videoRef.current) return;
     const cur = videoRef.current.currentTime;
@@ -647,7 +659,7 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
                     }
                   }}
                   playsInline
-                  preload="auto"
+                  preload="metadata"
                   muted={isMuted}
                   className="h-full w-full object-contain cursor-pointer"
                   onClick={togglePlay}
